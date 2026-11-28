@@ -10,9 +10,9 @@ inputs:
     description: "NVIDIA API Key for Nemotron model access"
     required: true
   nvidia_model:
-    description: "NVIDIA Nemotron model name"
+    description: "NVIDIA NIM model name (e.g. moonshotai/kimi-k3.1-pro)"
     required: false
-    default: "nvidia/llama-3.1-nemotron-70b-instruct"
+    default: "moonshotai/kimi-k3.1-pro"
   github_token:
     description: "GitHub Token for PR comments and annotations"
     required: false

@@ -10,7 +10,7 @@ load_dotenv()
 
 
 class Settings(BaseModel):
-    # NVIDIA Nemotron Configuration
+    # NVIDIA API Configuration (supports moonshotai/kimi-k3.1-pro, Nemotron, etc.)
     nvidia_api_key: Optional[str] = Field(
         default_factory=lambda: os.getenv("NVIDIA_API_KEY") or os.getenv("OPENAI_API_KEY")
     )
@@ -18,10 +18,15 @@ class Settings(BaseModel):
         default_factory=lambda: os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
     )
     nvidia_model: str = Field(
-        default_factory=lambda: os.getenv("NVIDIA_MODEL", "nvidia/llama-3.1-nemotron-70b-instruct")
+        default_factory=lambda: os.getenv("NVIDIA_MODEL", "moonshotai/kimi-k3.1-pro")
     )
-    temperature: float = Field(default=0.1)  # Low temp for deterministic and strict assessment
-    max_tokens: int = Field(default=4096)
+    temperature: float = Field(default=0.1)
+    max_tokens: int = Field(default=16384)
+    seed: int = Field(default=0)
+    reasoning_effort: str = Field(
+        default_factory=lambda: os.getenv("NVIDIA_REASONING_EFFORT", "low")
+    )
+    stream: bool = Field(default=False)
 
     # GitHub Actions & PR Context
     github_token: Optional[str] = Field(
@@ -52,6 +57,9 @@ class Settings(BaseModel):
     )
     sticky_comment: bool = Field(
         default_factory=lambda: os.getenv("STICKY_COMMENT", "true").lower() in ("true", "1", "yes")
+    )
+    comment_on_pr: bool = Field(
+        default_factory=lambda: os.getenv("COMMENT_ON_PR", "true").lower() in ("true", "1", "yes")
     )
 
 

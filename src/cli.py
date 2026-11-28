@@ -15,6 +15,8 @@ from .git_diff import extract_local_diff, extract_from_github_event, extract_fro
 from .analyzer.reviewer import Reviewer
 from .github.client import GitHubClient
 from .github.formatter import format_markdown_comment
+from .github.html_report import generate_html_report
+from .repo_config import load_repo_config
 from .models import Verdict, RiskSeverity
 
 app = typer.Typer(
@@ -34,6 +36,7 @@ def review(
     mock: bool = typer.Option(False, "--mock", help="Run without calling external LLM API"),
     fail_on: Optional[str] = typer.Option(None, "--fail-on", help="Severity to trigger exit 1 (CRITICAL, HIGH, MEDIUM)"),
     output_json: Optional[str] = typer.Option(None, "--output-json", "-o", help="Save raw JSON report to file"),
+    export_html: Optional[str] = typer.Option(None, "--export-html", help="Save standalone HTML dashboard to file"),
 ):
     """Run production breakage assessment on a Pull Request or git diff."""
     settings = get_settings()
@@ -69,11 +72,17 @@ def review(
     # 3. Print Rich Terminal Summary
     _print_terminal_report(report)
 
-    # 4. Save JSON if requested
+    # 4. Save JSON / HTML if requested
     if output_json:
         with open(output_json, "w", encoding="utf-8") as f:
             f.write(report.model_dump_json(indent=2))
-        console.print(f"[dim]Saved report to {output_json}[/dim]")
+        console.print(f"[dim]Saved JSON report to {output_json}[/dim]")
+
+    if export_html:
+        html_content = generate_html_report(report, pr_title=context.title, commit_sha=settings.github_sha or "")
+        with open(export_html, "w", encoding="utf-8") as f:
+            f.write(html_content)
+        console.print(f"[dim]Exported HTML dashboard to {export_html}[/dim]")
 
     # 5. GitHub Action Comment / Annotation integration
     gh_client = GitHubClient(

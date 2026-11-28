@@ -3,6 +3,7 @@
 import logging
 from typing import Optional, List, Dict
 from ..config import Settings, get_settings
+from ..repo_config import RepoConfig, load_repo_config, is_path_ignored
 from ..models import (
     PRContext,
     AssessmentReport,
@@ -22,12 +23,25 @@ logger = logging.getLogger(__name__)
 class Reviewer:
     """Orchestrates production breakage assessment on a Pull Request."""
 
-    def __init__(self, settings: Optional[Settings] = None, client: Optional[NemotronClient] = None):
+    def __init__(
+        self,
+        settings: Optional[Settings] = None,
+        client: Optional[NemotronClient] = None,
+        repo_config: Optional[RepoConfig] = None,
+    ):
         self.settings = settings or get_settings()
         self.client = client or NemotronClient(self.settings)
+        self.repo_config = repo_config or load_repo_config()
 
     def review_pr(self, context: PRContext, mock: bool = False) -> AssessmentReport:
         """Run complete production assessment on the given PRContext."""
+        # Filter out ignored files based on .prod-guard.yml
+        filtered_files = [
+            f for f in context.changed_files
+            if not is_path_ignored(f.path, self.repo_config.ignore_paths)
+        ]
+        context.changed_files = filtered_files
+
         # 1. Scan heuristics on raw diff
         heuristic_hits = scan_heuristic_hazards(context.raw_diff)
         heuristic_signals = ""
@@ -49,28 +63,34 @@ class Reviewer:
         if mock or not self.client.api_key:
             if not self.client.api_key and not mock:
                 logger.warning("No NVIDIA_API_KEY detected. Falling back to heuristic assessment engine.")
-            return self._generate_heuristic_report(context, heuristic_hits)
+            report = self._generate_heuristic_report(context, heuristic_hits)
+        else:
+            # 4. Construct prompt and query NVIDIA Nemotron
+            user_prompt = build_pr_review_prompt(
+                pr_title=context.title,
+                pr_description=context.description or "",
+                changed_files_summary=changed_files_summary,
+                heuristic_signals=heuristic_signals,
+                raw_diff=context.raw_diff,
+            )
+            report = self.client.evaluate_pr(SYSTEM_PROMPT, user_prompt)
 
-        # 4. Construct prompt and query NVIDIA Nemotron
-        user_prompt = build_pr_review_prompt(
-            pr_title=context.title,
-            pr_description=context.description or "",
-            changed_files_summary=changed_files_summary,
-            heuristic_signals=heuristic_signals,
-            raw_diff=context.raw_diff,
-        )
-
-        report = self.client.evaluate_pr(SYSTEM_PROMPT, user_prompt)
-
-        # 5. Apply policy overrides if configured
-        report = self._apply_policy_rules(report)
+        # 5. Apply policy overrides and PR description bypass tokens
+        report = self._apply_policy_rules(report, context)
         return report
 
-    def _apply_policy_rules(self, report: AssessmentReport) -> AssessmentReport:
-        """Enforce strict CI policy rules based on settings."""
-        # If any CRITICAL or HIGH breaking issues exist and block_on_breaking is True
+    def _apply_policy_rules(self, report: AssessmentReport, context: PRContext) -> AssessmentReport:
+        """Enforce strict CI policy rules and check PR override tokens."""
         has_critical = any(i.severity == RiskSeverity.CRITICAL for i in report.breaking_issues)
         has_high = any(i.severity == RiskSeverity.HIGH for i in report.breaking_issues)
+
+        # Check for PR description override token (e.g. [ALLOW-BREAKING-CHANGE])
+        override_token = self.repo_config.rules.override_token
+        has_override = (
+            self.repo_config.rules.allow_override_token
+            and context.description
+            and override_token in context.description
+        )
 
         if self.settings.fail_on_severity == "CRITICAL" and has_critical:
             report.verdict = Verdict.BLOCK
@@ -78,6 +98,11 @@ class Reviewer:
             report.verdict = Verdict.BLOCK
         elif report.verdict == Verdict.BLOCK and not (has_critical or has_high):
             report.verdict = Verdict.WARN
+
+        # If override token is present, downgrade BLOCK to WARN with audit note
+        if report.verdict == Verdict.BLOCK and has_override:
+            report.verdict = Verdict.WARN
+            report.summary += f" [NOTICE: Blocking verdict was overridden via PR description token '{override_token}'.]"
 
         return report
 

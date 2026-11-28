@@ -31,7 +31,8 @@ jobs:
       - name: Run prod-guard Production Safety Review
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          NVIDIA_MODEL: "nvidia/llama-3.1-nemotron-70b-instruct"
+          NVIDIA_MODEL: "moonshotai/kimi-k3.1-pro"
+          NVIDIA_REASONING_EFFORT: "low"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
           GITHUB_REPOSITORY: ${{ github.repository }}
