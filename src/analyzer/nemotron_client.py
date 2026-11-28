@@ -82,11 +82,14 @@ class NemotronClient:
                             break
                         try:
                             chunk = json.loads(data_str)
-                            delta = chunk.get("choices", [{}])[0].get("delta", {})
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = choices[0].get("delta", {})
                             content_piece = delta.get("content") or ""
                             if content_piece:
                                 full_content.append(content_piece)
-                        except json.JSONDecodeError:
+                        except Exception:
                             continue
 
                 result = "".join(full_content)
