@@ -26,7 +26,8 @@ class Settings(BaseModel):
     reasoning_effort: str = Field(
         default_factory=lambda: os.getenv("NVIDIA_REASONING_EFFORT", "low")
     )
-    stream: bool = Field(default=False)
+    stream: bool = Field(default=True)
+    timeout_seconds: float = Field(default=180.0)
 
     # GitHub Actions & PR Context
     github_token: Optional[str] = Field(

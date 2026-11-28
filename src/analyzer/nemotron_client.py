@@ -31,7 +31,7 @@ class NemotronClient:
         return text
 
     def call_nvidia_api(self, system_prompt: str, user_prompt: str) -> str:
-        """Invoke NVIDIA NIM API endpoint using moonshotai/kimi-k3.1-pro payload specifications."""
+        """Invoke NVIDIA NIM API endpoint with streaming and reasoning support."""
         if not self.api_key:
             raise ValueError(
                 "NVIDIA API Key not configured! Set NVIDIA_API_KEY environment variable "
@@ -56,16 +56,24 @@ class NemotronClient:
             "stream": stream,
         }
 
-        # Include reasoning_effort for models that support it (e.g. moonshotai/kimi-k3.1-pro)
         if self.settings.reasoning_effort:
             payload["reasoning_effort"] = self.settings.reasoning_effort
 
-        with httpx.Client(timeout=120.0) as client:
+        timeout = httpx.Timeout(
+            timeout=self.settings.timeout_seconds,
+            connect=30.0,
+            read=self.settings.timeout_seconds,
+        )
+
+        with httpx.Client(timeout=timeout) as client:
             if stream:
-                # Streaming SSE parser
+                # Streaming SSE parser - keeps connection alive during reasoning
                 full_content = []
                 with client.stream("POST", self.invoke_url, headers=headers, json=payload) as response:
-                    response.raise_for_status()
+                    if response.status_code != 200:
+                        body = response.read().decode("utf-8", errors="replace")
+                        raise RuntimeError(f"NVIDIA API streaming request failed [{response.status_code}]: {body}")
+
                     for line in response.iter_lines():
                         if not line or not line.startswith("data: "):
                             continue
@@ -76,10 +84,15 @@ class NemotronClient:
                             chunk = json.loads(data_str)
                             delta = chunk.get("choices", [{}])[0].get("delta", {})
                             content_piece = delta.get("content") or ""
-                            full_content.append(content_piece)
+                            if content_piece:
+                                full_content.append(content_piece)
                         except json.JSONDecodeError:
                             continue
-                return "".join(full_content)
+
+                result = "".join(full_content)
+                if not result.strip():
+                    raise RuntimeError("NVIDIA API returned empty completion stream.")
+                return result
             else:
                 # Standard non-streaming request
                 response = client.post(self.invoke_url, headers=headers, json=payload)
@@ -96,15 +109,17 @@ class NemotronClient:
 
     def evaluate_pr(self, system_prompt: str, user_prompt: str) -> AssessmentReport:
         """Query the model and parse the response into a validated AssessmentReport."""
-        raw_completion = self.call_nvidia_api(system_prompt, user_prompt)
-        cleaned_json = self.clean_json_response(raw_completion)
-
         try:
+            raw_completion = self.call_nvidia_api(system_prompt, user_prompt)
+            cleaned_json = self.clean_json_response(raw_completion)
             data = json.loads(cleaned_json)
             return AssessmentReport.model_validate(data)
-        except (json.JSONDecodeError, Exception) as e:
-            logger.warning(f"Failed to directly validate JSON from model ({e}). Attempting fuzzy recovery...")
-            return self._attempt_fuzzy_json_recovery(cleaned_json, str(e))
+        except json.JSONDecodeError:
+            logger.warning("Failed to directly decode JSON from model. Attempting fuzzy recovery...")
+            return self._attempt_fuzzy_json_recovery(raw_completion, "JSON decode error")
+        except Exception as e:
+            logger.error(f"NVIDIA API call encountered an error: {e}")
+            raise e
 
     def _attempt_fuzzy_json_recovery(self, text: str, error_msg: str) -> AssessmentReport:
         """Fuzzy recovery in case the model returned conversational text wrapping the JSON."""

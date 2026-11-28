@@ -65,7 +65,7 @@ class Reviewer:
                 logger.warning("No NVIDIA_API_KEY detected. Falling back to heuristic assessment engine.")
             report = self._generate_heuristic_report(context, heuristic_hits)
         else:
-            # 4. Construct prompt and query NVIDIA Nemotron
+            # 4. Construct prompt and query NVIDIA Nemotron / Kimi
             user_prompt = build_pr_review_prompt(
                 pr_title=context.title,
                 pr_description=context.description or "",
@@ -73,7 +73,12 @@ class Reviewer:
                 heuristic_signals=heuristic_signals,
                 raw_diff=context.raw_diff,
             )
-            report = self.client.evaluate_pr(SYSTEM_PROMPT, user_prompt)
+            try:
+                report = self.client.evaluate_pr(SYSTEM_PROMPT, user_prompt)
+            except Exception as e:
+                logger.error(f"AI API request failed or timed out: {e}. Falling back to heuristic rules engine.")
+                report = self._generate_heuristic_report(context, heuristic_hits)
+                report.summary = f"Notice: AI request timed out or encountered an issue ({e}). Evaluated via production heuristics engine: {report.summary}"
 
         # 5. Apply policy overrides and PR description bypass tokens
         report = self._apply_policy_rules(report, context)
