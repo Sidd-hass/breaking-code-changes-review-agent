@@ -1,0 +1,76 @@
+name: "prod-guard: AI Production Breaking-Change Assessment"
+description: "Evaluates Pull Request changes against live production breaking risks and zero-downtime hazards with NVIDIA Nemotron."
+author: "AI Agent CI Team"
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  nvidia_api_key:
+    description: "NVIDIA API Key for Nemotron model access"
+    required: true
+  nvidia_model:
+    description: "NVIDIA Nemotron model name"
+    required: false
+    default: "nvidia/llama-3.1-nemotron-70b-instruct"
+  github_token:
+    description: "GitHub Token for PR comments and annotations"
+    required: false
+    default: ${{ github.token }}
+  fail_on_severity:
+    description: "Threshold to fail the action: CRITICAL, HIGH, or MEDIUM"
+    required: false
+    default: "HIGH"
+  block_on_breaking:
+    description: "Whether to exit with code 1 if blocking issues are found"
+    required: false
+    default: "true"
+  sticky_comment:
+    description: "Update previous comment instead of creating duplicates"
+    required: false
+    default: "true"
+
+outputs:
+  verdict:
+    description: "Final verdict: PASS, WARN, or BLOCK"
+    value: ${{ steps.run-prod-guard.outputs.verdict }}
+  risk_score:
+    description: "Overall calculated risk score (0-100)"
+    value: ${{ steps.run-prod-guard.outputs.risk_score }}
+  highest_severity:
+    description: "Highest detected risk severity"
+    value: ${{ steps.run-prod-guard.outputs.highest_severity }}
+  issues_count:
+    description: "Total number of breaking issues identified"
+    value: ${{ steps.run-prod-guard.outputs.issues_count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r ${{ github.action_path }}/requirements.txt
+
+    - name: Run prod-guard Review
+      id: run-prod-guard
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}
+        NVIDIA_API_KEY: ${{ inputs.nvidia_api_key }}
+        NVIDIA_MODEL: ${{ inputs.nvidia_model }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GITHUB_EVENT_PATH: ${{ github.event_path }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_SHA: ${{ github.event.pull_request.head.sha }}
+        FAIL_ON_SEVERITY: ${{ inputs.fail_on_severity }}
+        BLOCK_ON_BREAKING: ${{ inputs.block_on_breaking }}
+        STICKY_COMMENT: ${{ inputs.sticky_comment }}
+      run: |
+        python -m src.cli review

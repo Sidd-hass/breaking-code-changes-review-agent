@@ -1,0 +1,14 @@
+diff --git a/src/api/routes/users.py b/src/api/routes/users.py
+index a1b2c3d..e4f5a6b 100644
+--- a/src/api/routes/users.py
++++ b/src/api/routes/users.py
+@@ -10,12 +10,12 @@ router = APIRouter(prefix="/users")
+
+-@router.get("/{user_id}", response_model=UserResponseV1)
+-async def get_user_profile(user_id: str):
++@router.get("/profile/{user_id}", response_model=UserResponseV2)
++async def get_user_profile(user_id: str, client_version: str):
+     """Fetch user profile."""
+     user = await user_service.get(user_id)
+-    return {"id": user.id, "email": user.email, "name": user.name}
++    return {"id": user.id, "full_name": user.name}

@@ -1,0 +1,23 @@
+diff --git a/src/services/payment.py b/src/services/payment.py
+index b1c2d3e..f4a5b6c 100644
+--- a/src/services/payment.py
++++ b/src/services/payment.py
+@@ -1,5 +1,8 @@
+ import os
+ 
++# HAZARD: Mandatory env variable without fallback causes container CrashLoopBackOff on boot
++PAYMENT_GATEWAY_KEY = os.environ["STRIPE_RESTRICTED_LIVE_KEY"]
++
+ class PaymentService:
+     def __init__(self):
+         self.api_key = PAYMENT_GATEWAY_KEY
+diff --git a/src/workers/tasks.py b/src/workers/tasks.py
+index 1122334..5566778 100644
+--- a/src/workers/tasks.py
++++ b/src/workers/tasks.py
+@@ -12,4 +12,4 @@ celery_app = Celery("app")
+ 
+ @celery_app.task
+-def process_transaction(transaction_id: str):
++def process_transaction(transaction_id: str, idempotency_key: str):
+     """Process asynchronous payment transaction."""
