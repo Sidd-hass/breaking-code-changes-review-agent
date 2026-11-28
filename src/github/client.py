@@ -88,3 +88,12 @@ class GitHubClient:
                 f.write(f"risk_score={report.overall_risk_score}\n")
                 f.write(f"highest_severity={report.highest_severity.value}\n")
                 f.write(f"issues_count={len(report.breaking_issues)}\n")
+
+        # Write to GITHUB_STEP_SUMMARY for rich build overview
+        summary_file = os.getenv("GITHUB_STEP_SUMMARY")
+        if summary_file and os.path.exists(summary_file):
+            try:
+                with open(summary_file, "a", encoding="utf-8") as f:
+                    f.write("\n" + format_markdown_comment(report) + "\n")
+            except Exception as e:
+                logger.debug(f"Failed to write GITHUB_STEP_SUMMARY: {e}")
