@@ -3,6 +3,8 @@
 > **Prevent zero-downtime failures, database migration locks, contract breakages, and configuration drift before merging Pull Requests.**  
 > Powered by **NVIDIA Nemotron** (`nvidia/llama-3.1-nemotron-70b-instruct`) and automated directly in **GitHub Actions**.
 
+> **Using prod-guard in several projects?** See [MULTI_PROJECT_SETUP.md](MULTI_PROJECT_SETUP.md): add one small workflow file per project that calls the shared workflow in this repo.
+
 ---
 
 ## 💥 Why Traditional CI Misses Production Outages

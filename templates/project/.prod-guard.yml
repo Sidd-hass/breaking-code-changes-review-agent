@@ -1,0 +1,10 @@
+# Optional. Files the agent should skip in this project. Setting ignore_paths replaces the defaults.
+version: "1.0"
+ignore_paths:
+  - "docs/**"
+  - "*.md"
+  - "tests/**"
+  - ".github/**"
+rules:
+  allow_override_token: true
+  override_token: "[ALLOW-BREAKING-CHANGE]"   # put this in a PR description to let a known breaking change through

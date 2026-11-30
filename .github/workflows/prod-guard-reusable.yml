@@ -1,0 +1,43 @@
+# Reusable prod-guard check. Projects call it with a few lines (see 2-put-in-each-project).
+# Change things here once; every project that calls @main picks it up on its next PR.
+name: prod-guard (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      fail_on_severity:
+        description: "Lowest severity that fails the check: CRITICAL, HIGH or MEDIUM"
+        type: string
+        default: "HIGH"
+      block_on_breaking:
+        description: "Fail the check (block merge) when the verdict is BLOCK"
+        type: string
+        default: "true"
+      model:
+        description: "NVIDIA model"
+        type: string
+        default: "moonshotai/kimi-k3.1-pro"
+    secrets:
+      NVIDIA_API_KEY:
+        required: true
+
+jobs:
+  prod-guard:
+    name: prod-guard assessment
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout the project
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run prod-guard
+        uses: Sidd-hass/breaking-code-changes-review-agent@main
+        with:
+          nvidia_api_key: ${{ secrets.NVIDIA_API_KEY }}
+          nvidia_model: ${{ inputs.model }}
+          fail_on_severity: ${{ inputs.fail_on_severity }}
+          block_on_breaking: ${{ inputs.block_on_breaking }}

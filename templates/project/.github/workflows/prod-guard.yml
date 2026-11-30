@@ -1,0 +1,21 @@
+# Calls the shared prod-guard check from Sidd-hass/breaking-code-changes-review-agent.
+# Needs the repo secret NVIDIA_API_KEY (Settings > Secrets and variables > Actions).
+name: prod-guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  prod-guard:
+    uses: Sidd-hass/breaking-code-changes-review-agent/.github/workflows/prod-guard-reusable.yml@main
+    secrets:
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+    # Optional per-project settings:
+    # with:
+    #   fail_on_severity: "CRITICAL"
+    #   block_on_breaking: "false"
