@@ -1,9 +1,9 @@
 # 🛡️ prod-guard: AI Production Breaking-Change Assessment Agent
 
-> **Prevent zero-downtime failures, database migration locks, contract breakages, and configuration drift before merging Pull Requests.**  
-> Powered by **NVIDIA Nemotron** (`nvidia/llama-3.1-nemotron-70b-instruct`) and automated directly in **GitHub Actions**.
+> **One PR check for every project, in any language:** production-breaking changes, security issues, vulnerable dependencies, leaked secrets and code quality. Each finding comes with how to fix it, and line-level ones get an inline GitHub suggestion.  
+> AI review via NVIDIA NIM (default `moonshotai/kimi-k3.1-pro`) plus **Semgrep**, **Trivy** and **Gitleaks**, automated in **GitHub Actions**.
 
-> **Using prod-guard in several projects?** See [MULTI_PROJECT_SETUP.md](MULTI_PROJECT_SETUP.md): add one small workflow file per project that calls the shared workflow in this repo.
+> **Rolling it out to all your projects?** See [TEMPLATE_SETUP.md](TEMPLATE_SETUP.md): a template repository for new projects, a one-line installer for existing ones, and the branch-protection settings that make it block merges.
 
 ---
 
@@ -238,6 +238,15 @@ Add the column as nullable first (`billing_account_id UUID`), backfill existing 
 | `BLOCK_ON_BREAKING` | `true` | Exit 1 in CI if breaking changes are detected (blocks merge) |
 | `STICKY_COMMENT` | `true` | Updates previous PR comment instead of creating spam duplicates |
 | `MAX_DIFF_CHARS` | `60000` | Maximum diff size sent to model to avoid token exhaustion |
+
+### Security, dependency, secret & quality scanning
+
+`scripts/run-scanners.sh <out-dir> <base-ref>` runs Gitleaks, Semgrep and Trivy in pinned Docker
+images and writes SARIF. `python -m src.cli review --sarif-dir <out-dir>` then scopes the findings to
+what the PR changed, groups CVEs per package into one "upgrade to X" fix, asks the model for an
+explanation and code fix per finding, and applies the `gates:` in `.prod-guard.yml`. Any other
+SARIF file in that directory (ESLint, Ruff, golangci-lint, CodeQL...) is included too. See
+[TEMPLATE_SETUP.md](TEMPLATE_SETUP.md).
 
 ---
 

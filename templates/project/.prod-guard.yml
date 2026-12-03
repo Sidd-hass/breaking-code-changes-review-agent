@@ -1,10 +1,34 @@
-# Optional. Files the agent should skip in this project. Setting ignore_paths replaces the defaults.
+# prod-guard per-project settings. Everything here is optional; delete what you don't need.
 version: "1.0"
+
+# Files the breaking-change and code review skip. Setting this replaces the defaults.
+# Secrets and vulnerable dependencies are reported even in these paths.
 ignore_paths:
   - "docs/**"
   - "*.md"
   - "tests/**"
   - ".github/**"
+
 rules:
   allow_override_token: true
-  override_token: "[ALLOW-BREAKING-CHANGE]"   # put this in a PR description to let a known breaking change through
+  # Put this in the PR description to let a known breaking change through.
+  # It only affects breaking changes, never security, secret or vulnerability findings.
+  override_token: "[ALLOW-BREAKING-CHANGE]"
+
+# Lowest severity of each finding type that fails the check (blocks merge).
+# CRITICAL, HIGH, MEDIUM, LOW, or NONE (= report only, never block)
+gates:
+  secret: LOW            # any leaked secret blocks
+  security: HIGH         # Semgrep / Trivy misconfig findings
+  vulnerability: CRITICAL
+  quality: NONE          # quality findings are advice only
+
+scan:
+  # changed_lines: only issues on lines this PR adds (and CVEs in manifests it changes)
+  # changed_files: anything in a file this PR touches
+  # all:           everything in the repo (noisy on old codebases)
+  scope: changed_lines
+  ai_fix_suggestions: true   # AI explains each finding and proposes code
+  ai_quality_review: true    # AI looks for bugs / error handling / leaks in the diff
+  inline_comments: true      # comment on the exact lines, with one-click suggestions
+  max_inline_comments: 30

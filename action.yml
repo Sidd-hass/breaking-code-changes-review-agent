@@ -1,14 +1,15 @@
-name: "prod-guard: AI Production Breaking-Change Assessment"
-description: "Evaluates Pull Request changes against live production breaking risks and zero-downtime hazards with NVIDIA Nemotron."
-author: "AI Agent CI Team"
+name: "prod-guard: PR Safety Review"
+description: "Reviews pull requests in any language for production-breaking changes, security issues, vulnerable dependencies, leaked secrets and code quality, and shows how to fix each one."
+author: "Sidd-hass"
 branding:
   icon: "shield"
   color: "red"
 
 inputs:
   nvidia_api_key:
-    description: "NVIDIA API Key for Nemotron model access"
-    required: true
+    description: "NVIDIA API key for the AI review. Without it, prod-guard still runs the scanners and rule-based checks."
+    required: false
+    default: ""
   nvidia_model:
     description: "NVIDIA NIM model name (e.g. moonshotai/kimi-k3.1-pro)"
     required: false
@@ -18,7 +19,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   fail_on_severity:
-    description: "Threshold to fail the action: CRITICAL, HIGH, or MEDIUM"
+    description: "Lowest breaking-change severity that fails the check: CRITICAL, HIGH, or MEDIUM"
     required: false
     default: "HIGH"
   block_on_breaking:
@@ -29,6 +30,22 @@ inputs:
     description: "Update previous comment instead of creating duplicates"
     required: false
     default: "true"
+  security_scan:
+    description: "Run Gitleaks, Semgrep and Trivy (needs Docker on the runner)"
+    required: false
+    default: "true"
+  semgrep_config:
+    description: "Semgrep ruleset(s), e.g. p/default, p/owasp-top-ten, or a path to your own rules"
+    required: false
+    default: "p/default"
+  extra_sarif_dir:
+    description: "Optional directory with more *.sarif files from your own linters (ESLint, Ruff, golangci-lint...)"
+    required: false
+    default: ""
+  html_report:
+    description: "Path to write the standalone HTML report to"
+    required: false
+    default: "prod-guard-report.html"
 
 outputs:
   verdict:
@@ -41,8 +58,11 @@ outputs:
     description: "Highest detected risk severity"
     value: ${{ steps.run-prod-guard.outputs.highest_severity }}
   issues_count:
-    description: "Total number of breaking issues identified"
+    description: "Number of breaking-change issues identified"
     value: ${{ steps.run-prod-guard.outputs.issues_count }}
+  findings_count:
+    description: "Number of security / dependency / secret / quality findings"
+    value: ${{ steps.run-prod-guard.outputs.findings_count }}
 
 runs:
   using: "composite"
@@ -55,10 +75,46 @@ runs:
     - name: Install dependencies
       shell: bash
       run: |
-        python -m pip install --upgrade pip
-        pip install -r ${{ github.action_path }}/requirements.txt
+        python -m pip install --quiet --upgrade pip
+        pip install --quiet -r "${{ github.action_path }}/requirements.txt"
 
-    - name: Run prod-guard Review
+    - name: Restore Trivy vulnerability DB cache
+      if: inputs.security_scan == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/prod-guard-trivy
+        key: prod-guard-trivy-${{ runner.os }}-${{ github.run_id }}
+        restore-keys: prod-guard-trivy-${{ runner.os }}-
+
+    - name: Run security scanners (secrets, code, dependencies, IaC)
+      if: inputs.security_scan == 'true'
+      shell: bash
+      env:
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        SEMGREP_CONFIG: ${{ inputs.semgrep_config }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        BASE=""
+        if [ -n "$BASE_REF" ]; then
+          git fetch --no-tags --quiet origin "$BASE_REF" || true
+          BASE="origin/$BASE_REF"
+        fi
+        bash "$ACTION_PATH/scripts/run-scanners.sh" "$RUNNER_TEMP/prod-guard-sarif" "$BASE"
+
+    - name: Add SARIF from your own linters
+      if: inputs.extra_sarif_dir != ''
+      shell: bash
+      env:
+        EXTRA_SARIF_DIR: ${{ inputs.extra_sarif_dir }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/prod-guard-sarif"
+        if [ -d "$EXTRA_SARIF_DIR" ]; then
+          find "$EXTRA_SARIF_DIR" -maxdepth 1 -name '*.sarif' -exec cp {} "$RUNNER_TEMP/prod-guard-sarif/" \;
+        else
+          echo "::warning title=prod-guard::extra_sarif_dir '$EXTRA_SARIF_DIR' does not exist"
+        fi
+
+    - name: Run prod-guard review
       id: run-prod-guard
       shell: bash
       env:
@@ -68,9 +124,12 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github_token }}
         GITHUB_EVENT_PATH: ${{ github.event_path }}
         GITHUB_REPOSITORY: ${{ github.repository }}
-        GITHUB_SHA: ${{ github.event.pull_request.head.sha }}
+        GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         FAIL_ON_SEVERITY: ${{ inputs.fail_on_severity }}
         BLOCK_ON_BREAKING: ${{ inputs.block_on_breaking }}
         STICKY_COMMENT: ${{ inputs.sticky_comment }}
+        HTML_REPORT: ${{ inputs.html_report }}
+      # -P: don't put the project's directory on sys.path, so a project with its own
+      # src/ package can't shadow prod-guard's code
       run: |
-        python -m src.cli review
+        python -P -m src.cli review --sarif-dir "$RUNNER_TEMP/prod-guard-sarif" --export-html "$HTML_REPORT"

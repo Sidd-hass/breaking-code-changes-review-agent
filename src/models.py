@@ -53,6 +53,36 @@ class RolloutStep(BaseModel):
     is_mandatory: bool = Field(default=True, description="Whether skipping this causes an outage")
 
 
+class FindingKind(str, Enum):
+    SECURITY = "SECURITY"            # SAST: injection, XSS, insecure crypto, IaC misconfig...
+    VULNERABILITY = "VULNERABILITY"  # known CVE in a dependency
+    SECRET = "SECRET"                # leaked credential / key
+    QUALITY = "QUALITY"              # bugs, maintainability, error handling
+
+
+class ScanFinding(BaseModel):
+    """A security, vulnerability, secret or code-quality finding with fix guidance."""
+    id: str = Field(description="Unique short identifier, e.g. SEC-001")
+    kind: FindingKind
+    source: str = Field(description="Tool that produced it: semgrep, trivy, gitleaks, ai")
+    rule_id: Optional[str] = None
+    severity: RiskSeverity
+    title: str
+    file_path: str
+    line: Optional[int] = None
+    end_line: Optional[int] = None
+    description: str = ""
+    fix: str = Field(default="", description="How to fix it, in plain language")
+    suggested_code: Optional[str] = Field(
+        default=None, description="Replacement code for the flagged lines, used as a GitHub suggestion"
+    )
+    references: List[str] = Field(default_factory=list)
+    # Dependency vulnerabilities only
+    package: Optional[str] = None
+    installed_version: Optional[str] = None
+    fixed_version: Optional[str] = None
+
+
 class AssessmentReport(BaseModel):
     """Full structured evaluation returned by the AI agent."""
     summary: str = Field(description="High-level assessment summary in 2-4 sentences")
@@ -71,6 +101,14 @@ class AssessmentReport(BaseModel):
     compatibility_matrix: Dict[str, str] = Field(
         default_factory=dict,
         description="Dict summarizing compatibility status across: API Clients, Database Schema, In-Flight Tasks, Rolling Pods"
+    )
+    scan_findings: List[ScanFinding] = Field(
+        default_factory=list,
+        description="Security, dependency vulnerability, secret and code-quality findings",
+    )
+    scan_warnings: List[str] = Field(
+        default_factory=list,
+        description="Scanners that failed or did not run, so an empty result is not mistaken for a clean scan",
     )
 
 

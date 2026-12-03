@@ -14,3 +14,7 @@ dist/
 .coverage
 htmlcov/
 .DS_Store
+
+# prod-guard
+.prod-guard-agent/
+prod-guard-report.html

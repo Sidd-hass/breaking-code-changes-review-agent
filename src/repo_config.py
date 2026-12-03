@@ -3,14 +3,47 @@
 import os
 import fnmatch
 from typing import List, Dict, Optional
+import logging
 import yaml
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 
 class RepoRules(BaseModel):
     require_rollback_plan: bool = Field(default=False, description="Require a rollback plan in PR description")
     allow_override_token: bool = Field(default=True, description="Allow bypassing block via PR description token")
     override_token: str = Field(default="[ALLOW-BREAKING-CHANGE]", description="Token in PR body to downgrade BLOCK to WARN")
+
+
+SEVERITY_RANK = {"NEGLIGIBLE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+
+
+class GateConfig(BaseModel):
+    """Lowest severity of each finding type that fails the check. "NONE" = report only, never block."""
+    security: str = "HIGH"
+    vulnerability: str = "CRITICAL"
+    secret: str = "LOW"
+    quality: str = "NONE"
+
+    def blocks(self, kind: str, severity: str) -> bool:
+        threshold = getattr(self, kind.lower(), "NONE").upper()
+        if threshold not in SEVERITY_RANK:
+            return False
+        return SEVERITY_RANK.get(severity.upper(), 0) >= SEVERITY_RANK[threshold]
+
+
+class ScanConfig(BaseModel):
+    """Security / vulnerability / secret / quality scanning options."""
+    # changed_lines: only findings on lines the PR adds (dependency CVEs: manifests the PR changes)
+    # changed_files: anything in a file the PR touches
+    # all: everything the scanners find in the repo
+    scope: str = "changed_lines"
+    ai_fix_suggestions: bool = True   # ask the model for an explanation + code fix per finding
+    ai_quality_review: bool = True    # ask the model for bugs / maintainability issues in the diff
+    max_ai_findings: int = 25         # cap on findings sent to the model for fix suggestions
+    inline_comments: bool = True      # post findings as review comments on the PR lines
+    max_inline_comments: int = 30
 
 
 class RepoConfig(BaseModel):
@@ -29,6 +62,8 @@ class RepoConfig(BaseModel):
     )
     rules: RepoRules = Field(default_factory=RepoRules)
     category_thresholds: Dict[str, str] = Field(default_factory=dict)
+    gates: GateConfig = Field(default_factory=GateConfig)
+    scan: ScanConfig = Field(default_factory=ScanConfig)
 
 
 def load_repo_config(root_dir: Optional[str] = None) -> RepoConfig:
@@ -42,8 +77,7 @@ def load_repo_config(root_dir: Optional[str] = None) -> RepoConfig:
                     data = yaml.safe_load(f) or {}
                 return RepoConfig.model_validate(data)
             except Exception as e:
-                # Fallback to default config on parse error
-                pass
+                logger.warning(f"Ignoring invalid {filename} ({e}); using default settings.")
     return RepoConfig()
 
 

@@ -3,12 +3,19 @@
 import json
 import logging
 import re
+import time
 from typing import Optional, Dict, Any
 import httpx
 from ..config import Settings, get_settings
 from ..models import AssessmentReport, Verdict, RiskSeverity, RiskCategory, BreakingIssue, RolloutStep
 
 logger = logging.getLogger(__name__)
+
+RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
+
+
+class RetryableAPIError(RuntimeError):
+    """Transient API failure (overloaded, rate limited, gateway error)."""
 
 
 class NemotronClient:
@@ -31,6 +38,19 @@ class NemotronClient:
         return text
 
     def call_nvidia_api(self, system_prompt: str, user_prompt: str) -> str:
+        """Call the model, retrying when the service is overloaded, rate limited or times out."""
+        delays = [10, 30]
+        for attempt in range(len(delays) + 1):
+            try:
+                return self._call_once(system_prompt, user_prompt)
+            except (RetryableAPIError, httpx.TimeoutException, httpx.TransportError) as e:
+                if attempt == len(delays):
+                    raise
+                logger.warning(f"NVIDIA API attempt {attempt + 1} failed ({e}); retrying in {delays[attempt]}s.")
+                time.sleep(delays[attempt])
+        raise RuntimeError("unreachable")
+
+    def _call_once(self, system_prompt: str, user_prompt: str) -> str:
         """Invoke NVIDIA NIM API endpoint with streaming and reasoning support."""
         if not self.api_key:
             raise ValueError(
@@ -72,7 +92,8 @@ class NemotronClient:
                 with client.stream("POST", self.invoke_url, headers=headers, json=payload) as response:
                     if response.status_code != 200:
                         body = response.read().decode("utf-8", errors="replace")
-                        raise RuntimeError(f"NVIDIA API streaming request failed [{response.status_code}]: {body}")
+                        error_cls = RetryableAPIError if response.status_code in RETRYABLE_STATUS else RuntimeError
+                        raise error_cls(f"NVIDIA API streaming request failed [{response.status_code}]: {body}")
 
                     for line in response.iter_lines():
                         if not line or not line.startswith("data: "):
@@ -94,13 +115,14 @@ class NemotronClient:
 
                 result = "".join(full_content)
                 if not result.strip():
-                    raise RuntimeError("NVIDIA API returned empty completion stream.")
+                    raise RetryableAPIError("NVIDIA API returned empty completion stream.")
                 return result
             else:
                 # Standard non-streaming request
                 response = client.post(self.invoke_url, headers=headers, json=payload)
                 if response.status_code != 200:
-                    raise RuntimeError(f"NVIDIA API request failed [{response.status_code}]: {response.text}")
+                    error_cls = RetryableAPIError if response.status_code in RETRYABLE_STATUS else RuntimeError
+                    raise error_cls(f"NVIDIA API request failed [{response.status_code}]: {response.text}")
 
                 data = response.json()
                 choices = data.get("choices", [])

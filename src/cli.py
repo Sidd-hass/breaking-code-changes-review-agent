@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import sys
 from typing import Optional
 import typer
@@ -18,6 +19,8 @@ from .github.formatter import format_markdown_comment
 from .github.html_report import generate_html_report
 from .repo_config import load_repo_config
 from .models import Verdict, RiskSeverity
+from .scanners.sarif import load_sarif_dir, load_scanner_status
+from .diff_lines import added_lines_by_file
 
 app = typer.Typer(
     name="prod-guard",
@@ -37,6 +40,9 @@ def review(
     fail_on: Optional[str] = typer.Option(None, "--fail-on", help="Severity to trigger exit 1 (CRITICAL, HIGH, MEDIUM)"),
     output_json: Optional[str] = typer.Option(None, "--output-json", "-o", help="Save raw JSON report to file"),
     export_html: Optional[str] = typer.Option(None, "--export-html", help="Save standalone HTML dashboard to file"),
+    sarif_dir: Optional[str] = typer.Option(
+        None, "--sarif-dir", "-s", help="Directory of scanner SARIF files (semgrep, trivy, gitleaks, linters) to include"
+    ),
 ):
     """Run production breakage assessment on a Pull Request or git diff."""
     settings = get_settings()
@@ -64,10 +70,23 @@ def review(
     console.print(f"[bold]PR Title:[/bold] {context.title}")
     console.print(f"[bold]Changed Files:[/bold] {len(context.changed_files)} (+{context.total_additions}/-{context.total_deletions})")
 
+    scan_findings = []
+    scan_warnings = []
+    if sarif_dir and os.path.isdir(sarif_dir):
+        scan_findings = load_sarif_dir(sarif_dir)
+        scan_warnings = load_scanner_status(sarif_dir)
+        console.print(f"[bold]Scanner findings (whole repo):[/bold] {len(scan_findings)} from {sarif_dir}")
+    elif sarif_dir:
+        console.print(f"[yellow]SARIF directory not found: {sarif_dir}[/yellow]")
+        scan_warnings = ["security scanners did not run (no scanner output found)"]
+    else:
+        scan_warnings = ["security scanners were not run (no --sarif-dir)"]
+
     # 2. Review
-    reviewer = Reviewer(settings=settings)
-    console.print("[dim]Analyzing production safety with NVIDIA Nemotron...[/dim]")
-    report = reviewer.review_pr(context, mock=mock)
+    repo_config = load_repo_config()
+    reviewer = Reviewer(settings=settings, repo_config=repo_config)
+    console.print("[dim]Analyzing breaking changes, security and code quality...[/dim]")
+    report = reviewer.review_pr(context, mock=mock, scan_findings=scan_findings, scan_warnings=scan_warnings)
 
     # 3. Print Rich Terminal Summary
     _print_terminal_report(report)
@@ -89,7 +108,7 @@ def review(
         token=settings.github_token,
         repository=settings.github_repository,
     )
-    gh_client.emit_workflow_commands(report)
+    gh_client.emit_workflow_commands(report, gates=repo_config.gates)
 
     effective_pr = pr_number or context.pr_number or settings.pr_number
     if effective_pr and settings.comment_on_pr:
@@ -99,7 +118,18 @@ def review(
             report=report,
             commit_sha=settings.github_sha or "",
             sticky=settings.sticky_comment,
+            gates=repo_config.gates,
         )
+        if repo_config.scan.inline_comments and report.scan_findings:
+            posted = gh_client.post_inline_findings(
+                pr_number=effective_pr,
+                commit_sha=settings.github_sha or "",
+                findings=report.scan_findings,
+                added_lines=added_lines_by_file(context.raw_diff),
+                max_comments=repo_config.scan.max_inline_comments,
+            )
+            if posted:
+                console.print(f"[dim]Posted {posted} inline review comment(s) with fixes.[/dim]")
 
     # 6. Check exit policy
     if report.verdict == Verdict.BLOCK and settings.block_on_breaking:
@@ -114,7 +144,7 @@ def review(
 @app.command()
 def check(base: str = typer.Option("main", "--base", "-b", help="Base branch")):
     """Quick local check before opening a PR."""
-    review(base=base, diff_file=None, event_path=None, pr_number=None, mock=False, fail_on=None, output_json=None)
+    review(base=base, diff_file=None, event_path=None, pr_number=None, mock=False, fail_on=None, output_json=None, export_html=None, sarif_dir=None)
 
 
 @app.command()
@@ -131,61 +161,29 @@ def mock_demo(example: str = typer.Option("db", "--example", "-e", help="Example
         console.print(f"[bold red]Example '{example}' not found. Available: db, api, env[/bold red]")
         raise typer.Exit(code=1)
 
-    review(base="main", diff_file=target, event_path=None, pr_number=None, mock=True, fail_on=None, output_json=None)
+    review(base="main", diff_file=target, event_path=None, pr_number=None, mock=True, fail_on=None, output_json=None, export_html=None, sarif_dir=None)
 
 
 @app.command()
-def init():
-    """Scaffold GitHub Actions workflow into current repository."""
-    wf_dir = os.path.join(os.getcwd(), ".github", "workflows")
-    os.makedirs(wf_dir, exist_ok=True)
-    wf_path = os.path.join(wf_dir, "prod-guard.yml")
+def init(
+    target: str = typer.Option(".", "--target", "-t", help="Project directory to install the PR checks into"),
+    force: bool = typer.Option(False, "--force", help="Overwrite files that already exist"),
+):
+    """Install the prod-guard PR checks (workflow, config, PR template) into a project."""
+    template_root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "project")
+    for dirpath, _, filenames in os.walk(template_root):
+        for name in filenames:
+            src_path = os.path.join(dirpath, name)
+            rel = os.path.relpath(src_path, template_root)
+            dest = os.path.join(os.path.abspath(target), rel)
+            if os.path.exists(dest) and not force:
+                console.print(f"[yellow]Exists, skipped:[/yellow] {rel} (use --force to overwrite)")
+                continue
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(src_path, dest)
+            console.print(f"[bold green]Created:[/bold green] {rel}")
 
-    workflow_content = """name: "Production Safety & Breaking Change Assessment"
-
-on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-
-jobs:
-  prod-guard:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install prod-guard
-        run: |
-          pip install -r requirements.txt
-
-      - name: Run prod-guard Production Safety Review
-        env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          NVIDIA_MODEL: "nvidia/llama-3.1-nemotron-70b-instruct"
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_EVENT_PATH: ${{ github.event_path }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_SHA: ${{ github.event.pull_request.head.sha }}
-          FAIL_ON_SEVERITY: "HIGH"
-          BLOCK_ON_BREAKING: "true"
-        run: |
-          python -m src.cli review
-"""
-    with open(wf_path, "w", encoding="utf-8") as f:
-        f.write(workflow_content)
-
-    console.print(f"[bold green]Created workflow file at:[/bold green] {wf_path}")
-    console.print("[dim]Make sure to set NVIDIA_API_KEY in your repository secrets.[/dim]")
+    console.print("[dim]Next: add the NVIDIA_API_KEY secret and make 'prod-guard / review' a required status check. See TEMPLATE_SETUP.md.[/dim]")
 
 
 def _print_terminal_report(report):
@@ -217,6 +215,24 @@ def _print_terminal_report(report):
                 issue.category.value,
                 f"{issue.file_path} {issue.line_range or ''}",
                 f"[bold]{issue.title}[/bold]\n[dim]{issue.production_failure_scenario}[/dim]",
+            )
+        console.print(table)
+
+    if report.scan_findings:
+        table = Table(title="🔒 Security, Dependency, Secret & Quality Findings", border_style="yellow")
+        table.add_column("ID", style="cyan", no_wrap=True)
+        table.add_column("Severity", style="bold")
+        table.add_column("Tool", style="magenta")
+        table.add_column("Location", style="dim")
+        table.add_column("Issue & How to Fix", style="white")
+        for f in report.scan_findings:
+            sev_color = "red" if f.severity in (RiskSeverity.CRITICAL, RiskSeverity.HIGH) else "yellow"
+            table.add_row(
+                f.id,
+                f"[{sev_color}]{f.severity.value}[/{sev_color}]",
+                f.source,
+                f"{f.file_path}" + (f":{f.line}" if f.line else ""),
+                f"[bold]{f.title}[/bold]\n[dim]{(f.fix or f.description)[:300]}[/dim]",
             )
         console.print(table)
 

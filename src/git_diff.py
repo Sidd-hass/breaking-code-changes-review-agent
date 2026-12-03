@@ -8,6 +8,11 @@ from typing import List, Optional, Tuple
 from .models import ChangedFile, PRContext
 from .context_enricher import enrich_changed_files
 
+# Extra unchanged lines around each change, so the model sees e.g. the env block a changed
+# line belongs to (with the default 3, the first self-review flagged a "missing" setting
+# that sat just outside the hunk).
+DIFF_CONTEXT = "-U10"
+
 
 def run_git_command(args: List[str], cwd: Optional[str] = None) -> Tuple[int, str, str]:
     """Execute a git command safely."""
@@ -89,12 +94,12 @@ def extract_local_diff(base_branch: str = "main", max_diff_chars: int = 60000) -
     title = commit_msg.strip().split("\n")[0] if commit_msg else f"Changes on {current_branch}"
 
     # Try 3-dot diff first, fallback to 2-dot
-    code, diff_out, err = run_git_command(["diff", f"{base_branch}...HEAD"])
+    code, diff_out, err = run_git_command(["diff", DIFF_CONTEXT, f"{base_branch}...HEAD"])
     if code != 0:
-        code, diff_out, err = run_git_command(["diff", base_branch])
+        code, diff_out, err = run_git_command(["diff", DIFF_CONTEXT, base_branch])
         if code != 0:
             # Fallback to diff against HEAD
-            code, diff_out, err = run_git_command(["diff", "HEAD~1"])
+            code, diff_out, err = run_git_command(["diff", DIFF_CONTEXT, "HEAD~1"])
             if code != 0:
                 raise RuntimeError(f"Could not compute git diff against {base_branch}: {err}")
 
@@ -141,10 +146,10 @@ def extract_from_github_event(event_path: str, max_diff_chars: int = 60000) -> P
     head_ref = pr.get("head", {}).get("ref", "feature")
 
     # In GitHub Actions checkout, origin/base_ref is fetched or we compute git diff
-    code, diff_out, _ = run_git_command(["diff", f"origin/{base_ref}...HEAD"])
+    code, diff_out, _ = run_git_command(["diff", DIFF_CONTEXT, f"origin/{base_ref}...HEAD"])
     if code != 0 or not diff_out.strip():
         # Fallback to diff with HEAD~1 or base
-        code, diff_out, _ = run_git_command(["diff", f"origin/{base_ref}"])
+        code, diff_out, _ = run_git_command(["diff", DIFF_CONTEXT, f"origin/{base_ref}"])
         if code != 0:
             diff_out = ""
 
