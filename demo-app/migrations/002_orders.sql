@@ -1,0 +1,2 @@
+ALTER TABLE orders DROP COLUMN user_email;
+ALTER TABLE orders ADD COLUMN account_id UUID NOT NULL;
