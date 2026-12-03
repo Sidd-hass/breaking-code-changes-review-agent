@@ -1,6 +1,9 @@
 """Markdown formatter for GitHub PR comments and CLI display."""
 
-from ..models import AssessmentReport, Verdict, RiskSeverity
+from typing import List, Optional
+
+from ..models import AssessmentReport, FindingKind, ScanFinding, Verdict, RiskSeverity
+from ..repo_config import GateConfig
 
 
 def get_verdict_badge(verdict: Verdict) -> str:
@@ -24,7 +27,9 @@ def get_severity_badge(severity: RiskSeverity) -> str:
     return f"`{severity.value}`"
 
 
-def format_markdown_comment(report: AssessmentReport, commit_sha: str = "") -> str:
+def format_markdown_comment(
+    report: AssessmentReport, commit_sha: str = "", gates: Optional[GateConfig] = None
+) -> str:
     """Format AssessmentReport into a rich GitHub Pull Request comment."""
     badge = get_verdict_badge(report.verdict)
     commit_str = f" for commit `{commit_sha[:7]}`" if commit_sha else ""
@@ -120,9 +125,91 @@ def format_markdown_comment(report: AssessmentReport, commit_sha: str = "") -> s
             lines.append(f"- [ ] {test}")
         lines.append("")
 
+    lines.extend(format_scan_findings(report.scan_findings, gates))
+
     lines.extend([
         "---",
-        "_Evaluated by [prod-guard](https://github.com) powered by **NVIDIA Nemotron**._",
+        "_Evaluated by [prod-guard](https://github.com/Sidd-hass/breaking-code-changes-review-agent): "
+        "breaking changes, Semgrep (code security), Trivy (dependencies & IaC), Gitleaks (secrets) and AI code review._",
     ])
 
-    return "\n".join(lines)
+    body = "\n".join(lines)
+    if len(body) > MAX_COMMENT_CHARS:
+        body = body[: MAX_COMMENT_CHARS - 300] + (
+            "\n\n</details>\n\n> ⚠️ Report truncated (GitHub comment size limit). "
+            "See the workflow run summary or the `prod-guard-report` artifact for every finding."
+        )
+    return body
+
+
+MAX_COMMENT_CHARS = 60000
+
+KIND_SECTIONS = [
+    (FindingKind.SECRET, "🔑 Leaked Secrets"),
+    (FindingKind.SECURITY, "🔒 Security Issues"),
+    (FindingKind.VULNERABILITY, "📦 Vulnerable Dependencies"),
+    (FindingKind.QUALITY, "🧹 Code Quality"),
+]
+
+SEVERITY_ICON = {
+    RiskSeverity.CRITICAL: "🔴",
+    RiskSeverity.HIGH: "🔴",
+    RiskSeverity.MEDIUM: "🟠",
+    RiskSeverity.LOW: "🟡",
+    RiskSeverity.NEGLIGIBLE: "⚪",
+}
+
+
+def _fence(code: str, lang: str = "") -> str:
+    fence = "````" if "```" in code else "```"
+    return f"{fence}{lang}\n{code.rstrip()}\n{fence}"
+
+
+def format_scan_findings(findings: List[ScanFinding], gates: Optional[GateConfig] = None) -> List[str]:
+    """Render security / vulnerability / secret / quality findings with fix guidance."""
+    if not findings:
+        return [
+            "### 🔒 Security, Dependencies, Secrets & Code Quality",
+            "✅ No new security issues, vulnerable dependencies, leaked secrets or code-quality problems found in the changed code.",
+            "",
+        ]
+
+    out: List[str] = [
+        "### 🔒 Security, Dependencies, Secrets & Code Quality",
+        "",
+        "| Check | Findings | Blocking |",
+        "| :--- | :---: | :---: |",
+    ]
+    for kind, label in KIND_SECTIONS:
+        group = [f for f in findings if f.kind == kind]
+        blocking = sum(1 for f in group if gates and gates.blocks(kind.value, f.severity.value))
+        out.append(f"| {label} | {len(group)} | {'❌ ' + str(blocking) if blocking else '—'} |")
+    out.append("")
+
+    for kind, label in KIND_SECTIONS:
+        group = [f for f in findings if f.kind == kind]
+        if not group:
+            continue
+        out.extend([f"#### {label} ({len(group)})", ""])
+        for f in group:
+            blocks = bool(gates and gates.blocks(kind.value, f.severity.value))
+            loc = f"`{f.file_path}`" + (f" line {f.line}" if f.line else "")
+            open_attr = " open" if f.severity in (RiskSeverity.CRITICAL, RiskSeverity.HIGH) else ""
+            out.extend([
+                f"<details{open_attr}>",
+                f"<summary>{SEVERITY_ICON.get(f.severity, '⚪')} <b>[{f.id}] {f.title}</b> — `{f.severity.value}`"
+                + (" · blocks merge" if blocks else "") + "</summary>",
+                "",
+                f"- **Location:** {loc}",
+                f"- **Found by:** `{f.source}`" + (f" · rule `{f.rule_id}`" if f.rule_id else ""),
+            ])
+            if f.description:
+                out.extend(["", f.description.strip()])
+            if f.fix:
+                out.extend(["", "**🛠️ How to fix:**", "", f.fix.strip()])
+            if f.suggested_code:
+                out.extend(["", "**Suggested code:**", "", _fence(f.suggested_code)])
+            if f.references:
+                out.extend(["", "References: " + ", ".join(f"[link]({r})" for r in f.references[:3])])
+            out.extend(["", "</details>", ""])
+    return out

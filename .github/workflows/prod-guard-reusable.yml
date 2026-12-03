@@ -1,12 +1,22 @@
-# Reusable prod-guard check. Projects call it with a few lines (see 2-put-in-each-project).
-# Change things here once; every project that calls @main picks it up on its next PR.
+# Reusable prod-guard check. Each project calls it with the small file in
+# templates/project/.github/workflows/prod-guard.yml. Change things here once; every project
+# that calls @main picks it up on its next PR.
+#
+# What it checks, in any language:
+#   - production-breaking changes (DB migrations, API contracts, env vars, queues)  -> AI + rules
+#   - security issues in the code (injection, XSS, unsafe crypto...)                -> Semgrep
+#   - vulnerable dependencies + Dockerfile/K8s/Terraform misconfig                  -> Trivy
+#   - leaked secrets in the PR's commits                                            -> Gitleaks
+#   - code quality (bugs, error handling, leaks)                                    -> Semgrep + AI
+# Every finding gets a "how to fix", and line-level findings get an inline comment with a
+# one-click suggestion where possible.
 name: prod-guard (reusable)
 
 on:
   workflow_call:
     inputs:
       fail_on_severity:
-        description: "Lowest severity that fails the check: CRITICAL, HIGH or MEDIUM"
+        description: "Lowest breaking-change severity that fails the check: CRITICAL, HIGH or MEDIUM"
         type: string
         default: "HIGH"
       block_on_breaking:
@@ -17,27 +27,61 @@ on:
         description: "NVIDIA model"
         type: string
         default: "moonshotai/kimi-k3.1-pro"
+      security_scan:
+        description: "Run Gitleaks, Semgrep and Trivy"
+        type: string
+        default: "true"
+      semgrep_config:
+        description: "Semgrep ruleset(s), e.g. p/default or p/owasp-top-ten"
+        type: string
+        default: "p/default"
     secrets:
       NVIDIA_API_KEY:
-        required: true
+        # Optional so fork PRs (which get no secrets) still get the scanners and rule checks
+        required: false
 
 jobs:
-  prod-guard:
-    name: prod-guard assessment
+  review:
+    name: review
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
+    concurrency:
+      group: prod-guard-${{ github.repository }}-${{ github.event_name }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     steps:
       - name: Checkout the project
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # Use the agent from the same commit as this workflow, so a project pinned to a tag
+      # gets matching code instead of whatever is on main.
+      - name: Checkout prod-guard
+        uses: actions/checkout@v4
+        with:
+          repository: Sidd-hass/breaking-code-changes-review-agent
+          ref: ${{ github.job_workflow_sha || 'main' }}
+          path: .prod-guard-agent
+
       - name: Run prod-guard
-        uses: Sidd-hass/breaking-code-changes-review-agent@main
+        uses: ./.prod-guard-agent
         with:
           nvidia_api_key: ${{ secrets.NVIDIA_API_KEY }}
           nvidia_model: ${{ inputs.model }}
           fail_on_severity: ${{ inputs.fail_on_severity }}
           block_on_breaking: ${{ inputs.block_on_breaking }}
+          security_scan: ${{ inputs.security_scan }}
+          semgrep_config: ${{ inputs.semgrep_config }}
+          html_report: ${{ runner.temp }}/prod-guard-report.html
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-guard-report-${{ github.event_name }}
+          path: ${{ runner.temp }}/prod-guard-report.html
+          retention-days: 14
+          if-no-files-found: ignore

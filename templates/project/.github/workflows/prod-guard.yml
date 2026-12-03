@@ -1,10 +1,17 @@
-# Calls the shared prod-guard check from Sidd-hass/breaking-code-changes-review-agent.
-# Needs the repo secret NVIDIA_API_KEY (Settings > Secrets and variables > Actions).
+# prod-guard: reviews every pull request for production-breaking changes, security issues,
+# vulnerable dependencies, leaked secrets and code quality, in any language, and comments
+# with how to fix each finding.
+#
+# Runs when a PR is opened or updated, and again when the PR is approved (final gate).
+# Setup: add the NVIDIA_API_KEY secret, then make the "prod-guard / review" check required
+# in branch protection. Details: TEMPLATE_SETUP.md in Sidd-hass/breaking-code-changes-review-agent
 name: prod-guard
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
 
 permissions:
   contents: read
@@ -12,10 +19,18 @@ permissions:
 
 jobs:
   prod-guard:
+    # The check name differs per event so a skipped run (a review that is not an approval)
+    # never overwrites the result of the real check:
+    #   PR opened/updated -> "prod-guard / review"
+    #   PR approved       -> "prod-guard-approval / review"
+    name: ${{ github.event_name != 'pull_request_review' && 'prod-guard' || (github.event.review.state == 'approved' && 'prod-guard-approval' || 'prod-guard-review-ignored') }}
+    if: github.event_name != 'pull_request_review' || github.event.review.state == 'approved'
     uses: Sidd-hass/breaking-code-changes-review-agent/.github/workflows/prod-guard-reusable.yml@main
     secrets:
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
     # Optional per-project settings:
     # with:
-    #   fail_on_severity: "CRITICAL"
-    #   block_on_breaking: "false"
+    #   fail_on_severity: "CRITICAL"       # breaking changes: CRITICAL, HIGH (default) or MEDIUM
+    #   block_on_breaking: "false"         # "false" = comment only, never fail the check
+    #   security_scan: "false"             # skip Gitleaks/Semgrep/Trivy
+    #   semgrep_config: "p/owasp-top-ten"  # different Semgrep ruleset
