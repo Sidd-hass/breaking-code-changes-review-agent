@@ -92,7 +92,13 @@ def _severity(rule: Dict[str, Any], result: Dict[str, Any]) -> RiskSeverity:
 def _kind(tool: str, rule_id: str, rule: Dict[str, Any]) -> FindingKind:
     tool = tool.lower()
     tags = [str(t).lower() for t in (rule.get("properties") or {}).get("tags", [])]
-    if "gitleaks" in tool or "secret" in tags:
+    # Secret rules from any tool (e.g. Semgrep's generic.secrets.*) must be handled as secrets:
+    # redacted before the model sees the diff, and never quoted inline
+    if (
+        "gitleaks" in tool
+        or any(t in ("secret", "secrets") for t in tags)
+        or re.search(r"(^|[.\-_/])secrets?([.\-_/]|$)", (rule_id or "").lower())
+    ):
         return FindingKind.SECRET
     if VULN_ID_RE.match(rule_id or "") or "vulnerability" in tags:
         return FindingKind.VULNERABILITY

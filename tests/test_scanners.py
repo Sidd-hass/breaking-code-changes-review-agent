@@ -330,3 +330,16 @@ def test_retry_on_overloaded(monkeypatch):
     monkeypatch.setattr(nc.time, "sleep", lambda s: None)
     assert nc.NemotronClient(Settings(nvidia_api_key="k")).call_nvidia_api("s", "u") == "ok"
     assert len(calls) == 3
+
+
+def test_semgrep_secret_rules_are_secrets():
+    doc = sarif_run(
+        "Semgrep OSS",
+        [{"id": "generic.secrets.security.detected-generic-api-key.detected-generic-api-key",
+          "shortDescription": {"text": "Semgrep Finding: generic api key"}, "properties": {"tags": ["security"]}},
+         {"id": "python.lang.security.audit.secretary-pattern", "properties": {"tags": ["security"]}}],
+        [result("generic.secrets.security.detected-generic-api-key.detected-generic-api-key", "p.py", 3, "Generic API Key detected"),
+         result("python.lang.security.audit.secretary-pattern", "p.py", 5, "Not a secret rule.")],
+    )
+    kinds = [f.kind for f in parse_sarif(doc)]
+    assert kinds == [FindingKind.SECRET, FindingKind.SECURITY]

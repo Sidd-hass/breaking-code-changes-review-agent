@@ -115,7 +115,7 @@ class NemotronClient:
 
                 result = "".join(full_content)
                 if not result.strip():
-                    raise RuntimeError("NVIDIA API returned empty completion stream.")
+                    raise RetryableAPIError("NVIDIA API returned empty completion stream.")
                 return result
             else:
                 # Standard non-streaming request
