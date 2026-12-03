@@ -125,7 +125,7 @@ def format_markdown_comment(
             lines.append(f"- [ ] {test}")
         lines.append("")
 
-    lines.extend(format_scan_findings(report.scan_findings, gates))
+    lines.extend(format_scan_findings(report.scan_findings, gates, report.scan_warnings))
 
     lines.extend([
         "---",
@@ -165,18 +165,26 @@ def _fence(code: str, lang: str = "") -> str:
     return f"{fence}{lang}\n{code.rstrip()}\n{fence}"
 
 
-def format_scan_findings(findings: List[ScanFinding], gates: Optional[GateConfig] = None) -> List[str]:
+def format_scan_findings(
+    findings: List[ScanFinding], gates: Optional[GateConfig] = None, warnings: Optional[List[str]] = None
+) -> List[str]:
     """Render security / vulnerability / secret / quality findings with fix guidance."""
+    header = ["### 🔒 Security, Dependencies, Secrets & Code Quality", ""]
+    if warnings:
+        header.extend([
+            "> ⚠️ **Not fully scanned:** " + "; ".join(warnings)
+            + ". Issues those scanners would find are not in this report.",
+            "",
+        ])
     if not findings:
-        return [
-            "### 🔒 Security, Dependencies, Secrets & Code Quality",
+        if warnings:
+            return header + ["No findings from the checks that did run.", ""]
+        return header + [
             "✅ No new security issues, vulnerable dependencies, leaked secrets or code-quality problems found in the changed code.",
             "",
         ]
 
-    out: List[str] = [
-        "### 🔒 Security, Dependencies, Secrets & Code Quality",
-        "",
+    out: List[str] = header + [
         "| Check | Findings | Blocking |",
         "| :--- | :---: | :---: |",
     ]

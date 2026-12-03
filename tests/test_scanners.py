@@ -272,3 +272,61 @@ def test_inline_comments_only_on_added_lines(monkeypatch):
     assert comment["line"] == 4 and comment["side"] == "RIGHT"
     assert "```suggestion\nfixed()\n```" in comment["body"]
     assert format_inline_comment(findings[0]).startswith("<!-- prod-guard:")
+
+
+def test_code_context_stays_inside_workspace(tmp_path, monkeypatch):
+    from src.analyzer.fix_advisor import read_code_context, safe_workspace_path
+
+    (tmp_path / "app.py").write_text("a\nb\nc\n", encoding="utf-8")
+    outside = tmp_path.parent / "outside-secret.txt"
+    outside.write_text("secret\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert "b" in read_code_context("app.py", 2, 2)
+    assert safe_workspace_path("../outside-secret.txt") is None
+    assert safe_workspace_path(str(outside)) is None
+    assert read_code_context("/etc/passwd", 1, 1) == ""
+
+
+def test_review_diff_limits_and_ignores():
+    from src.analyzer.reviewer import build_review_diff
+
+    files = parse_unified_diff(DIFF)
+    small = build_review_diff(files, 50)
+    assert "truncated at 50" in small and "Not reviewed" in small
+    assert len(small) < 400
+
+    reviewer = Reviewer(settings=Settings(nvidia_api_key="mock"), repo_config=RepoConfig(ignore_paths=["*"]))
+    ctx = PRContext(title="t", changed_files=parse_unified_diff(DIFF), raw_diff=DIFF)
+    reviewer.review_pr(ctx, mock=True)
+    assert ctx.raw_diff == ""  # every file ignored -> nothing reviewed or uploaded
+
+
+def test_failed_scanners_are_not_a_clean_scan(tmp_path):
+    from src.scanners.sarif import load_scanner_status
+
+    (tmp_path / "scanner-status.txt").write_text("gitleaks=ok\nsemgrep=failed\n", encoding="utf-8")
+    warnings = load_scanner_status(str(tmp_path))
+    assert warnings == ["semgrep failed"]
+    reviewer = Reviewer(settings=Settings(nvidia_api_key="mock"), repo_config=RepoConfig())
+    ctx = PRContext(title="t", changed_files=[], raw_diff="+x = 1")
+    report = reviewer.review_pr(ctx, mock=True, scan_findings=[], scan_warnings=warnings)
+    assert report.verdict == Verdict.WARN
+    md = format_markdown_comment(report)
+    assert "Not fully scanned" in md and "No new security issues" not in md
+
+
+def test_retry_on_overloaded(monkeypatch):
+    from src.analyzer import nemotron_client as nc
+
+    calls = []
+
+    def flaky(self, s, u):
+        calls.append(1)
+        if len(calls) < 3:
+            raise nc.RetryableAPIError("503 overloaded")
+        return "ok"
+
+    monkeypatch.setattr(nc.NemotronClient, "_call_once", flaky)
+    monkeypatch.setattr(nc.time, "sleep", lambda s: None)
+    assert nc.NemotronClient(Settings(nvidia_api_key="k")).call_nvidia_api("s", "u") == "ok"
+    assert len(calls) == 3

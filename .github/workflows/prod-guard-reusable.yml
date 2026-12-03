@@ -35,6 +35,10 @@ on:
         description: "Semgrep ruleset(s), e.g. p/default or p/owasp-top-ten"
         type: string
         default: "p/default"
+      agent_ref:
+        description: "Version of prod-guard to run (branch, tag or SHA). Keep it equal to the @ref you call this workflow with."
+        type: string
+        default: "main"
     secrets:
       NVIDIA_API_KEY:
         # Optional so fork PRs (which get no secrets) still get the scanners and rule checks
@@ -57,13 +61,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Use the agent from the same commit as this workflow, so a project pinned to a tag
-      # gets matching code instead of whatever is on main.
+      # github.job_workflow_sha is empty here in practice, so the version is an explicit input
       - name: Checkout prod-guard
         uses: actions/checkout@v4
         with:
           repository: Sidd-hass/breaking-code-changes-review-agent
-          ref: ${{ github.job_workflow_sha || 'main' }}
+          ref: ${{ inputs.agent_ref }}
           path: .prod-guard-agent
 
       - name: Run prod-guard

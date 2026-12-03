@@ -92,16 +92,26 @@ runs:
       env:
         BASE_REF: ${{ github.event.pull_request.base.ref }}
         SEMGREP_CONFIG: ${{ inputs.semgrep_config }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        SARIF_DIR="$RUNNER_TEMP/prod-guard-sarif"
         BASE=""
         if [ -n "$BASE_REF" ]; then
           git fetch --no-tags --quiet origin "$BASE_REF" || true
           BASE="origin/$BASE_REF"
         fi
-        bash "${{ github.action_path }}/scripts/run-scanners.sh" "$SARIF_DIR" "$BASE"
-        if [ -n "${{ inputs.extra_sarif_dir }}" ] && [ -d "${{ inputs.extra_sarif_dir }}" ]; then
-          cp "${{ inputs.extra_sarif_dir }}"/*.sarif "$SARIF_DIR"/ 2>/dev/null || true
+        bash "$ACTION_PATH/scripts/run-scanners.sh" "$RUNNER_TEMP/prod-guard-sarif" "$BASE"
+
+    - name: Add SARIF from your own linters
+      if: inputs.extra_sarif_dir != ''
+      shell: bash
+      env:
+        EXTRA_SARIF_DIR: ${{ inputs.extra_sarif_dir }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/prod-guard-sarif"
+        if [ -d "$EXTRA_SARIF_DIR" ]; then
+          find "$EXTRA_SARIF_DIR" -maxdepth 1 -name '*.sarif' -exec cp {} "$RUNNER_TEMP/prod-guard-sarif/" \;
+        else
+          echo "::warning title=prod-guard::extra_sarif_dir '$EXTRA_SARIF_DIR' does not exist"
         fi
 
     - name: Run prod-guard review
@@ -118,7 +128,8 @@ runs:
         FAIL_ON_SEVERITY: ${{ inputs.fail_on_severity }}
         BLOCK_ON_BREAKING: ${{ inputs.block_on_breaking }}
         STICKY_COMMENT: ${{ inputs.sticky_comment }}
+        HTML_REPORT: ${{ inputs.html_report }}
+      # -P: don't put the project's directory on sys.path, so a project with its own
+      # src/ package can't shadow prod-guard's code
       run: |
-        python -m src.cli review \
-          --sarif-dir "$RUNNER_TEMP/prod-guard-sarif" \
-          --export-html "${{ inputs.html_report }}"
+        python -P -m src.cli review --sarif-dir "$RUNNER_TEMP/prod-guard-sarif" --export-html "$HTML_REPORT"

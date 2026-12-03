@@ -334,6 +334,20 @@ def number_findings(findings: List[ScanFinding]) -> List[ScanFinding]:
     return findings
 
 
+def load_scanner_status(sarif_dir: str) -> List[str]:
+    """Return a warning per scanner that failed or was skipped (from scripts/run-scanners.sh)."""
+    path = os.path.join(sarif_dir, "scanner-status.txt")
+    if not os.path.isfile(path):
+        return []
+    warnings = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            name, _, state = line.strip().partition("=")
+            if name and state != "ok":
+                warnings.append(f"{name} {state or 'did not report a result'}")
+    return warnings
+
+
 def load_sarif_dir(sarif_dir: str) -> List[ScanFinding]:
     """Load every *.sarif / *.sarif.json file in a directory."""
     findings: List[ScanFinding] = []

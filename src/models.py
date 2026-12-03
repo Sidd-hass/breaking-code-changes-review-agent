@@ -106,6 +106,10 @@ class AssessmentReport(BaseModel):
         default_factory=list,
         description="Security, dependency vulnerability, secret and code-quality findings",
     )
+    scan_warnings: List[str] = Field(
+        default_factory=list,
+        description="Scanners that failed or did not run, so an empty result is not mistaken for a clean scan",
+    )
 
 
 class ChangedFile(BaseModel):

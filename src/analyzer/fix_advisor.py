@@ -36,12 +36,28 @@ Respond with ONLY this JSON object:
 """
 
 
+def safe_workspace_path(path: str, root: Optional[str] = None) -> Optional[str]:
+    """Resolve a repo-relative path, refusing anything (absolute, ../, symlink) outside the workspace.
+
+    Finding paths come from SARIF files, which a PR can influence; without this check a crafted
+    path could make prod-guard read a runner file and send it to the model.
+    """
+    if not path or os.path.isabs(path) or path.startswith(("/", "\\")):
+        return None
+    root_real = os.path.realpath(root or os.getcwd())
+    candidate = os.path.realpath(os.path.join(root_real, path))
+    if os.path.commonpath([root_real, candidate]) != root_real or not os.path.isfile(candidate):
+        return None
+    return candidate
+
+
 def read_code_context(path: str, line: Optional[int], end_line: Optional[int], radius: int = 6) -> str:
     """Return numbered lines around a finding, read from the checked-out workspace."""
-    if not line or not os.path.isfile(path):
+    resolved = safe_workspace_path(path)
+    if not line or not resolved:
         return ""
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
+        with open(resolved, "r", encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
     except OSError:
         return ""

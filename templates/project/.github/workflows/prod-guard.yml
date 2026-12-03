@@ -34,3 +34,4 @@ jobs:
     #   block_on_breaking: "false"         # "false" = comment only, never fail the check
     #   security_scan: "false"             # skip Gitleaks/Semgrep/Trivy
     #   semgrep_config: "p/owasp-top-ten"  # different Semgrep ruleset
+    #   agent_ref: "v1"                    # when calling ...reusable.yml@v1 instead of @main

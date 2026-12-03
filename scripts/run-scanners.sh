@@ -32,11 +32,16 @@ TRIVY_CACHE="${TRIVY_CACHE_DIR:-$HOME/.cache/prod-guard-trivy}"
 mkdir -p "$TRIVY_CACHE"
 USER_ARGS=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
 
+STATUS_FILE="$OUT_DIR/scanner-status.txt"   # read by the report: a failed scan must never look clean
+: > "$STATUS_FILE"
+record() { echo "$1=$2" >> "$STATUS_FILE"; }
+
 log()  { echo "[prod-guard] $*"; }
 warn() { if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning title=prod-guard scanner::$*"; else echo "[prod-guard] WARNING: $*" >&2; fi; }
 
 if ! command -v docker >/dev/null 2>&1; then
   warn "docker not found: skipping security scanners (breaking-change review still runs)."
+  for s in $SCANNERS; do record "$s" "skipped (docker not found)"; done
   exit 0
 fi
 
@@ -54,7 +59,7 @@ if has gitleaks; then
   docker run --rm "${USER_ARGS[@]}" -v "$REPO:/repo" -v "$OUT_DIR:/out" "$GITLEAKS_IMAGE" \
     git /repo --log-opts="$LOG_OPTS" --redact --no-banner --exit-code 0 \
     --report-format sarif --report-path /out/gitleaks.sarif \
-    || warn "gitleaks failed"
+    && record gitleaks ok || { warn "gitleaks failed"; record gitleaks failed; }
 fi
 
 if has semgrep; then
@@ -66,7 +71,7 @@ if has semgrep; then
     -e SEMGREP_SEND_METRICS=off "$SEMGREP_IMAGE" \
     semgrep scan --config "$SEMGREP_CONFIG" "${BASELINE_ARGS[@]}" --exclude "$EXCLUDE_DIR" --metrics off --quiet \
     --sarif --output /out/semgrep.sarif \
-    || warn "semgrep failed"
+    && record semgrep ok || { warn "semgrep failed"; record semgrep failed; }
 fi
 
 if has trivy; then
@@ -76,7 +81,7 @@ if has trivy; then
     --scanners vuln,misconfig --severity "$TRIVY_SEVERITY" \
     --skip-dirs node_modules --skip-dirs vendor --skip-dirs .git --skip-dirs "$EXCLUDE_DIR" \
     --format sarif --output /out/trivy.sarif /repo \
-    || warn "trivy failed"
+    && record trivy ok || { warn "trivy failed"; record trivy failed; }
 fi
 
 log "SARIF written to $OUT_DIR:"

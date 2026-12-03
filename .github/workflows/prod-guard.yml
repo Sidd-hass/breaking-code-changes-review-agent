@@ -16,5 +16,7 @@ jobs:
     name: ${{ github.event_name != 'pull_request_review' && 'prod-guard' || (github.event.review.state == 'approved' && 'prod-guard-approval' || 'prod-guard-review-ignored') }}
     if: github.event_name != 'pull_request_review' || github.event.review.state == 'approved'
     uses: ./.github/workflows/prod-guard-reusable.yml
+    with:
+      agent_ref: ${{ github.event.pull_request.head.sha }}   # test the PR's own version of the agent
     secrets:
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}

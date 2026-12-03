@@ -19,7 +19,7 @@ from .github.formatter import format_markdown_comment
 from .github.html_report import generate_html_report
 from .repo_config import load_repo_config
 from .models import Verdict, RiskSeverity
-from .scanners.sarif import load_sarif_dir
+from .scanners.sarif import load_sarif_dir, load_scanner_status
 from .diff_lines import added_lines_by_file
 
 app = typer.Typer(
@@ -71,18 +71,22 @@ def review(
     console.print(f"[bold]Changed Files:[/bold] {len(context.changed_files)} (+{context.total_additions}/-{context.total_deletions})")
 
     scan_findings = []
-    if sarif_dir:
-        if os.path.isdir(sarif_dir):
-            scan_findings = load_sarif_dir(sarif_dir)
-            console.print(f"[bold]Scanner findings (whole repo):[/bold] {len(scan_findings)} from {sarif_dir}")
-        else:
-            console.print(f"[yellow]SARIF directory not found: {sarif_dir} (skipping scanner findings)[/yellow]")
+    scan_warnings = []
+    if sarif_dir and os.path.isdir(sarif_dir):
+        scan_findings = load_sarif_dir(sarif_dir)
+        scan_warnings = load_scanner_status(sarif_dir)
+        console.print(f"[bold]Scanner findings (whole repo):[/bold] {len(scan_findings)} from {sarif_dir}")
+    elif sarif_dir:
+        console.print(f"[yellow]SARIF directory not found: {sarif_dir}[/yellow]")
+        scan_warnings = ["security scanners did not run (no scanner output found)"]
+    else:
+        scan_warnings = ["security scanners were not run (no --sarif-dir)"]
 
     # 2. Review
     repo_config = load_repo_config()
     reviewer = Reviewer(settings=settings, repo_config=repo_config)
     console.print("[dim]Analyzing breaking changes, security and code quality...[/dim]")
-    report = reviewer.review_pr(context, mock=mock, scan_findings=scan_findings)
+    report = reviewer.review_pr(context, mock=mock, scan_findings=scan_findings, scan_warnings=scan_warnings)
 
     # 3. Print Rich Terminal Summary
     _print_terminal_report(report)

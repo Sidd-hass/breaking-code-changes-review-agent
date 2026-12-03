@@ -148,8 +148,9 @@ Add `--mock` to skip the AI calls.
   security, secret or vulnerability gates.
 - Scanner images are pinned to versions in `scripts/run-scanners.sh`. To pin by digest,
   set `GITLEAKS_IMAGE`, `SEMGREP_IMAGE`, `TRIVY_IMAGE` to `image@sha256:...`.
-- Projects call `@main`. For controlled rollouts, tag a release here (`v1`) and point
-  projects at `@v1`. The reusable workflow then loads the agent from that same commit.
+- Projects call `@main`. For controlled rollouts, tag a release here (`v1`), point projects
+  at `prod-guard-reusable.yml@v1`, and also pass `agent_ref: v1` in `with:` so the agent
+  code matches the workflow version.
 
 ## Limits
 

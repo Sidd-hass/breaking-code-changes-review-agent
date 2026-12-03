@@ -45,9 +45,12 @@ def build_review_diff(files: List[ChangedFile], max_chars: int) -> str:
     skipped: List[str] = []
     for f in ordered:
         patch = f.patch or ""
-        if parts and used + len(patch) > max_chars:
-            skipped.append(f.path)
-            continue
+        if used + len(patch) > max_chars:
+            if parts:
+                skipped.append(f.path)
+                continue
+            # The riskiest file alone is too big: review its beginning rather than nothing
+            patch = patch[:max_chars] + f"\n[... {f.path} truncated at {max_chars} characters ...]\n"
         parts.append(patch)
         used += len(patch)
     diff = "".join(parts)
@@ -99,6 +102,7 @@ class Reviewer:
         context: PRContext,
         mock: bool = False,
         scan_findings: Optional[List[ScanFinding]] = None,
+        scan_warnings: Optional[List[str]] = None,
     ) -> AssessmentReport:
         """Run complete production assessment on the given PRContext.
 
@@ -114,7 +118,8 @@ class Reviewer:
             f for f in context.changed_files
             if not is_path_ignored(f.path, self.repo_config.ignore_paths)
         ]
-        if context.changed_files:
+        if all_changed_paths:
+            # Rebuild even when every file is ignored, so ignored content is never reviewed or uploaded
             context.raw_diff = build_review_diff(context.changed_files, self.settings.max_diff_chars)
 
         added_lines = added_lines_by_file(context.raw_diff)
@@ -192,6 +197,7 @@ class Reviewer:
                         logger.error(f"AI fix/quality review failed: {e}. Keeping scanner fix hints only.")
 
         report.scan_findings = number_findings(findings + quality_findings)
+        report.scan_warnings = list(scan_warnings or [])
 
         # 5. Apply policy overrides and PR description bypass tokens
         report = self._apply_policy_rules(report, context)
@@ -234,6 +240,12 @@ class Reviewer:
             f.severity in (RiskSeverity.CRITICAL, RiskSeverity.HIGH, RiskSeverity.MEDIUM) for f in report.scan_findings
         ):
             report.verdict = Verdict.WARN
+
+        # A scan that did not run is not a clean scan
+        if report.scan_warnings and report.verdict == Verdict.PASS:
+            report.verdict = Verdict.WARN
+        if report.scan_warnings:
+            report.summary += " Not fully scanned: " + "; ".join(report.scan_warnings) + "."
 
         if report.scan_findings:
             worst = report.scan_findings[0].severity  # number_findings sorts most severe first
