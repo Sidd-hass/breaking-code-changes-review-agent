@@ -65,6 +65,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -e LLM_API_KEY g
 It detects the CI system, diffs against the PR's target branch, runs every check, writes reports to
 `prod-guard-report/`, and exits with 0 (pass/warn), 1 (blocking findings) or 2 (setup problem).
 
+📘 **Full guide: [docs/DOCKER.md](docs/DOCKER.md)**: setup for each CI system, configuration,
+exit codes, reports, caching and troubleshooting.
+
 | CI system | Copy this | Results show up as |
 |---|---|---|
 | GitLab CI | [`templates/ci/gitlab-ci.yml`](templates/ci/gitlab-ci.yml) | MR comment (with `GITLAB_TOKEN`) + Code Quality widget |
