@@ -1,10 +1,9 @@
-# prod-guard: reviews every pull request for production-breaking changes, security issues,
-# vulnerable dependencies, leaked secrets and code quality, in any language, and comments
-# with how to fix each finding.
+# prod-guard: reviews every pull request, in any language, for production-breaking changes,
+# security issues, vulnerable dependencies, leaked secrets and code quality, and comments
+# with how to fix each finding. https://github.com/Sidd-hass/breaking-code-changes-review-agent
 #
 # Runs when a PR is opened or updated, and again when the PR is approved (final gate).
-# Setup: add the NVIDIA_API_KEY secret, then make the "prod-guard / review" check required
-# in branch protection. Details: TEMPLATE_SETUP.md in Sidd-hass/breaking-code-changes-review-agent
+# Setup: add the LLM_API_KEY secret, then make the "prod-guard" check required in branch protection.
 name: prod-guard
 
 on:
@@ -18,20 +17,33 @@ permissions:
   pull-requests: write
 
 jobs:
-  prod-guard:
+  review:
     # The check name differs per event so a skipped run (a review that is not an approval)
     # never overwrites the result of the real check:
-    #   PR opened/updated -> "prod-guard / review"
-    #   PR approved       -> "prod-guard-approval / review"
+    #   PR opened/updated -> "prod-guard"
+    #   PR approved       -> "prod-guard-approval"
     name: ${{ github.event_name != 'pull_request_review' && 'prod-guard' || (github.event.review.state == 'approved' && 'prod-guard-approval' || 'prod-guard-review-ignored') }}
     if: github.event_name != 'pull_request_review' || github.event.review.state == 'approved'
-    uses: Sidd-hass/breaking-code-changes-review-agent/.github/workflows/prod-guard-reusable.yml@main
-    secrets:
-      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-    # Optional per-project settings:
-    # with:
-    #   fail_on_severity: "CRITICAL"       # breaking changes: CRITICAL, HIGH (default) or MEDIUM
-    #   block_on_breaking: "false"         # "false" = comment only, never fail the check
-    #   security_scan: "false"             # skip Gitleaks/Semgrep/Trivy
-    #   semgrep_config: "p/owasp-top-ten"  # different Semgrep ruleset
-    #   agent_ref: "v1"                    # when calling ...reusable.yml@v1 instead of @main
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: prod-guard-${{ github.event_name }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: Sidd-hass/breaking-code-changes-review-agent@v1
+        with:
+          llm_api_key: ${{ secrets.LLM_API_KEY || secrets.NVIDIA_API_KEY }}
+          # Default provider is NVIDIA NIM (free key at https://build.nvidia.com).
+          # Any OpenAI-compatible API works, for example:
+          # llm_base_url: "https://api.openai.com/v1"
+          # llm_model: "gpt-4.1"
+          #
+          # Optional:
+          # fail_on_severity: "CRITICAL"       # breaking changes: CRITICAL, HIGH (default) or MEDIUM
+          # block_on_breaking: "false"         # "false" = comment only, never fail the check
+          # security_scan: "false"             # skip Gitleaks/Semgrep/Trivy
+          # semgrep_config: "p/owasp-top-ten"  # different Semgrep ruleset

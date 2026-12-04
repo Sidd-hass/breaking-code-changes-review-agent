@@ -1,277 +1,174 @@
-# 🛡️ prod-guard: AI Production Breaking-Change Assessment Agent
+# 🛡️ prod-guard
 
-> **One PR check for every project, in any language:** production-breaking changes, security issues, vulnerable dependencies, leaked secrets and code quality. Each finding comes with how to fix it, and line-level ones get an inline GitHub suggestion.  
-> AI review via NVIDIA NIM (default `moonshotai/kimi-k3.1-pro`) plus **Semgrep**, **Trivy** and **Gitleaks**, automated in **GitHub Actions**.
+**AI pull request review for any language and any CI/CD system.** On every PR, prod-guard checks for:
 
-> **Rolling it out to all your projects?** See [TEMPLATE_SETUP.md](TEMPLATE_SETUP.md): a template repository for new projects, a one-line installer for existing ones, and the branch-protection settings that make it block merges.
+| | Check | How |
+|---|---|---|
+| 💥 | **Production-breaking changes**: DB migrations that lock or break running pods, removed API routes/fields, env vars that crash on boot, queue message changes | AI review + rules |
+| 🔒 | **Security issues** in your code: injection, XSS, unsafe crypto, SSRF... (30+ languages) | [Semgrep](https://semgrep.dev) |
+| 📦 | **Vulnerable dependencies** (npm, pip, Maven, Go, Cargo, NuGet, Composer, Bundler...) and **Dockerfile / Kubernetes / Terraform misconfiguration** | [Trivy](https://trivy.dev) |
+| 🔑 | **Leaked secrets** in the PR's commits | [Gitleaks](https://gitleaks.io) |
+| 🧹 | **Code quality**: bugs, unhandled errors, leaks, races | Semgrep + AI review |
 
----
-
-## 💥 Why Traditional CI Misses Production Outages
-
-Pull Requests often pass all unit, integration, and lint checks in CI, yet still trigger severe downtime upon deployment. Why?
-
-| CI Test Environment | Live Production Deployment Reality |
-| :--- | :--- |
-| Single isolated container or test runner | **Rolling deployment**: Pod V1 (old) and Pod V2 (new) run **simultaneously** for 15-30 mins |
-| Empty or freshly migrated test database | Millions of existing rows where `ALTER TABLE ADD NOT NULL` fails or locks tables |
-| Mocked third-party / external consumers | Active mobile apps and legacy clients expecting previous API responses |
-| Environment variables pre-seeded in `.env.test` | Secrets missing in production Kubernetes/Helm charts -> container `CrashLoopBackOff` |
-| Queues and caches start fresh | In-flight Celery/Kafka messages serialized under V1 schemas consumed by V2 |
-
-**`prod-guard`** is purpose-built to act as a **Principal Site Reliability Engineer and Production Architecture Assessor** directly inside your CI pipeline.
+Every finding says **where** it is, **why** it matters and **how to fix it**, often with replacement code.
+On GitHub, findings on changed lines become review comments with a one-click **Commit suggestion**.
+Only problems the PR introduces are reported, so it works on old codebases too. The build fails
+(exit code 1) when something crosses the blocking thresholds you set.
 
 ---
 
-## 🎯 Threat Model: What `prod-guard` Detects
+## Quick start
 
-```
-                            ┌────────────────────────────────────────┐
-                            │      Pull Request Code Changes         │
-                            └───────────────────┬────────────────────┘
-                                                │
-                                                ▼
-                            ┌────────────────────────────────────────┐
-                            │    prod-guard Inspection Engine        │
-                            └───────────────────┬────────────────────┘
-                                                │
-         ┌──────────────────┬───────────────────┼───────────────────┬──────────────────┐
-         ▼                  ▼                   ▼                   ▼                  ▼
-┌─────────────────┐ ┌───────────────┐ ┌───────────────────┐ ┌───────────────┐ ┌────────────────┐
-│  API & Contract │ │   Database &  │ │ Rolling Update    │ │ Configuration │ │ Queue & State  │
-│  Invariants     │ │   Migrations  │ │ Race Conditions   │ │ & Secrets     │ │ Desync         │
-├─────────────────┤ ├───────────────┤ ├───────────────────┤ ├───────────────┤ ├────────────────┤
-│ • Deleted route │ │ • Table locks │ │ • V1 & V2 schema  │ │ • Missing env │ │ • Celery/Kafka │
-│ • Missing param │ │ • Dropped col │ │   coexistence     │ │   var without │ │   message      │
-│ • Mutated type  │ │ • Non-null DDL│ │ • Redis cache key │ │   fallback    │ │   signature    │
-│   in response   │ │   w/o default │ │   format drift    │ │   crash on boot││   mismatch     │
-└─────────────────┘ └───────────────┘ └───────────────────┘ └───────────────┘ └────────────────┘
-```
+You need an API key for the AI review. The default is [NVIDIA NIM](https://build.nvidia.com) (free tier),
+and [any OpenAI-compatible provider](#ai-provider) works. Without a key, the scanners and rule checks still run.
 
-1. **Database & Schema Hazards**:
-   - `ALTER TABLE ADD COLUMN NOT NULL` without a `DEFAULT` (fails on tables with data).
-   - Dropping or renaming columns without the **Expand & Contract pattern** (breaks V1 pods).
-   - Unindexed queries or non-concurrent index creation (`CREATE INDEX` without `CONCURRENTLY` locks Postgres tables against writes).
-2. **API & Contract Incompatibilities**:
-   - Deleting or changing HTTP routes or HTTP verbs.
-   - Removing response fields expected by active frontend, mobile, or webhook consumers.
-   - Adding required request fields or headers without backward-compatible defaults.
-3. **Rolling Deployment / Zero-Downtime Hazards**:
-   - Incompatible cache serialization in shared Redis/Memcached instances.
-   - Dual-write requirements violated during multi-pod canary rollouts.
-4. **Environment & Secrets Invariants**:
-   - New `os.environ["KEY"]` accesses without fallbacks that crash pods upon startup.
-5. **Async & Distributed State Incompatibilities**:
-   - Task signature changes breaking in-flight messages in RabbitMQ / SQS / Kafka.
+### GitHub Actions
 
----
-
-## 🚀 Quick Start
-
-### 1. Installation
-
-```bash
-git clone https://github.com/your-org/ai-agent-ci-pipeline.git
-cd ai-agent-ci-pipeline
-pip install -r requirements.txt
-```
-
-### 2. Configure NVIDIA Nemotron API Key
-
-Get an API key from [NVIDIA NIM](https://build.nvidia.com/nvidia/llama-3-1-nemotron-70b-instruct) and export it:
-
-```bash
-export NVIDIA_API_KEY="nvapi-..."
-# Optional: customize model (default: nvidia/llama-3.1-nemotron-70b-instruct)
-export NVIDIA_MODEL="nvidia/llama-3.1-nemotron-70b-instruct"
-```
-
-### 3. Run Locally Before Pushing a PR
-
-Verify your current branch changes locally before opening a PR:
-
-```bash
-# Check current git branch against origin/main
-python -m src.cli check --base main
-
-# Or evaluate an existing diff file
-python -m src.cli review --diff-file examples/sample_breaking_prs/01_breaking_db_migration.diff --mock
-```
-
----
-
-## 🤖 GitHub Actions CI/CD Integration
-
-### Option A: Using the Workflow Template
-
-Add `.github/workflows/prod-guard.yml` to your repository:
+`.github/workflows/prod-guard.yml`:
 
 ```yaml
-name: "Production Breaking-Change Assessment"
-
+name: prod-guard
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
-
 permissions:
   contents: read
   pull-requests: write
-
 jobs:
   prod-guard:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: Sidd-hass/breaking-code-changes-review-agent@v1
         with:
-          python-version: "3.11"
-
-      - name: Install prod-guard
-        run: |
-          pip install -r requirements.txt
-
-      - name: Run prod-guard Production Review
-        env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          NVIDIA_MODEL: "nvidia/llama-3.1-nemotron-70b-instruct"
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_EVENT_PATH: ${{ github.event_path }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_SHA: ${{ github.event.pull_request.head.sha }}
-          FAIL_ON_SEVERITY: "HIGH"
-          BLOCK_ON_BREAKING: "true"
-        run: |
-          python -m src.cli review
+          llm_api_key: ${{ secrets.LLM_API_KEY }}
 ```
 
-### Option B: Scaffold with CLI
+Add the `LLM_API_KEY` repository secret. To make it block merges, mark the `prod-guard` check as
+required in branch protection. The full template, which also re-checks when a PR is approved, is
+[`templates/project/.github/workflows/prod-guard.yml`](templates/project/.github/workflows/prod-guard.yml).
+To add it to an existing repo in one command:
 
-Run inside your repository:
 ```bash
-python -m src.cli init
+curl -fsSL https://raw.githubusercontent.com/Sidd-hass/breaking-code-changes-review-agent/main/scripts/install.sh | bash
 ```
 
----
+### Any other CI/CD: the Docker image
 
-## 📊 Sample Output on Pull Requests
+One image contains everything (agent, Gitleaks, Semgrep, Trivy). Run it from the root of the checkout:
 
-When `prod-guard` inspects a PR, it writes a sticky comment directly on the PR with live deployment impact:
-
----
-
-<!-- prod-guard-report-anchor -->
-## 🛡️ prod-guard: Production Breaking-Change Assessment for commit `e4f5a6b`
-
-![Verdict: BLOCK](https://img.shields.io/badge/Production%20Safety-BLOCKED-red?style=for-the-badge&logo=shield) &nbsp; **Risk Score:** `85/100` &nbsp; **Highest Severity:** `CRITICAL`
-
-> **Assessment Summary:** Critical database migration hazards detected. Dropping column `user_email` and adding a non-default `NOT NULL` constraint will cause immediate 500 errors on active pods and crash incoming checkout requests during rolling deployment.
-
----
-
-### 🔄 Live Production Compatibility Matrix
-
-| Dimension | Status | Description |
-| :--- | :--- | :--- |
-| **Api Clients** | ⚠️ `POSSIBLE_BREAKAGE` | Evaluated against running prod instances |
-| **Database Schema** | ❌ `HAZARD` | Evaluated against running prod instances |
-| **In Flight Tasks** | ⚠️ `DESYNC_RISK` | Evaluated against running prod instances |
-| **Rolling Update Pods** | ❌ `RACE_CONDITION` | Evaluated against running prod instances |
-
-### 🚨 Detected Production Hazards (2)
-
-<details open>
-<summary>🔴 <b>[BRK-001] Dropping Database Column 'user_email'</b> — `CRITICAL`</summary>
-
-- **Location:** `migrations/2026_11_28_orders.sql (L3)`
-- **Category:** `DATABASE_MIGRATION_HAZARD`
-- **Problem:** Direct `DROP COLUMN` executed without a multi-phase deprecation window.
-
-> **💥 Live Production Failure Scenario:**  
-> During the 15-minute rolling deployment, version V1 pods still executing `SELECT user_email FROM orders` will immediately throw `UndefinedColumn` errors, causing a 500 outage on user order views.
-
-```diff
-- ALTER TABLE orders DROP COLUMN user_email;
+```bash
+docker run --rm -v "$PWD:/workspace" -e LLM_API_KEY ghcr.io/sidd-hass/prod-guard:1 ci
 ```
 
-**🛠️ Remediation / Zero-Downtime Fix:**  
-Follow the **Expand and Contract pattern**:
-1. Deploy code that stops reading or writing `user_email`.
-2. Verify zero queries reference the column in production.
-3. In a subsequent release, drop the column.
-</details>
+It detects the CI system, diffs against the PR's target branch, runs every check, writes reports to
+`prod-guard-report/`, and exits with 0 (pass/warn), 1 (blocking findings) or 2 (setup problem).
 
-<details open>
-<summary>🔴 <b>[BRK-002] NOT NULL Column Added Without DEFAULT</b> — `CRITICAL`</summary>
+| CI system | Copy this | Results show up as |
+|---|---|---|
+| GitLab CI | [`templates/ci/gitlab-ci.yml`](templates/ci/gitlab-ci.yml) | MR comment (with `GITLAB_TOKEN`) + Code Quality widget |
+| Jenkins | [`templates/ci/Jenkinsfile`](templates/ci/Jenkinsfile) | Build result + archived HTML report |
+| Bitbucket Pipelines | [`templates/ci/bitbucket-pipelines.yml`](templates/ci/bitbucket-pipelines.yml) | Build result + artifacts |
+| Azure DevOps | [`templates/ci/azure-pipelines.yml`](templates/ci/azure-pipelines.yml) | PR build validation + artifact |
+| Anything else / local | [`templates/ci/any-ci.sh`](templates/ci/any-ci.sh) | Console + `prod-guard-report/` |
 
-- **Location:** `migrations/2026_11_28_orders.sql (L5)`
-- **Category:** `DATABASE_MIGRATION_HAZARD`
-- **Problem:** Adding `billing_account_id UUID NOT NULL` without a default value fails on tables with existing rows.
-
-> **💥 Live Production Failure Scenario:**  
-> PostgreSQL/MySQL will reject the migration with `column "billing_account_id" contains null values` if rows exist, or fail inserts from V1 pods that do not supply this column yet.
-
-**🛠️ Remediation / Zero-Downtime Fix:**  
-Add the column as nullable first (`billing_account_id UUID`), backfill existing rows, and only enforce `NOT NULL` in a subsequent release.
-</details>
-
-### 🚀 Safe Zero-Downtime Rollout Guidance
-
-- **[MANDATORY]** **Phase 1: Pre-Deploy**: Verify backfill scripts have populated all existing rows.
-- **[MANDATORY]** **Phase 2: Rolling Deploy**: Monitor error rates on V1 pods while V2 is spinning up.
-- [Optional] **Phase 3: Post-Deploy**: Remove deprecated legacy endpoints.
+Reports: `report.html` (open in a browser), `report.md`, `report.json`, `prod-guard.sarif` (for code
+scanning dashboards), and `gl-code-quality-report.json` (GitLab).
 
 ---
 
-## ⚙️ Configuration & Environment Variables
+## Configuration
 
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `NVIDIA_API_KEY` | *Required* | API key for NVIDIA Nemotron NIM API |
-| `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible NVIDIA NIM endpoint |
-| `NVIDIA_MODEL` | `nvidia/llama-3.1-nemotron-70b-instruct` | Nemotron model to invoke |
-| `FAIL_ON_SEVERITY` | `HIGH` | Minimum severity that triggers exit code 1 (`CRITICAL`, `HIGH`, `MEDIUM`) |
-| `BLOCK_ON_BREAKING` | `true` | Exit 1 in CI if breaking changes are detected (blocks merge) |
-| `STICKY_COMMENT` | `true` | Updates previous PR comment instead of creating spam duplicates |
-| `MAX_DIFF_CHARS` | `60000` | Maximum diff size sent to model to avoid token exhaustion |
+### Per project: `.prod-guard.yml`
 
-### Security, dependency, secret & quality scanning
+```yaml
+gates:                    # lowest severity that fails the build; NONE = report only
+  secret: LOW
+  security: HIGH
+  vulnerability: CRITICAL
+  quality: NONE
+scan:
+  scope: changed_lines    # changed_lines | changed_files | all
+  ai_fix_suggestions: true
+  ai_quality_review: true
+  inline_comments: true
+ignore_paths: ["docs/**", "*.md", "tests/**"]
+```
 
-`scripts/run-scanners.sh <out-dir> <base-ref>` runs Gitleaks, Semgrep and Trivy in pinned Docker
-images and writes SARIF. `python -m src.cli review --sarif-dir <out-dir>` then scopes the findings to
-what the PR changed, groups CVEs per package into one "upgrade to X" fix, asks the model for an
-explanation and code fix per finding, and applies the `gates:` in `.prod-guard.yml`. Any other
-SARIF file in that directory (ESLint, Ruff, golangci-lint, CodeQL...) is included too. See
+Full annotated example: [`templates/project/.prod-guard.yml`](templates/project/.prod-guard.yml).
+Breaking-change threshold: `fail_on_severity` input / `--fail-on` (default `HIGH`). For an
+intentional, planned breaking change, put `[ALLOW-BREAKING-CHANGE]` in the PR description. It
+never bypasses security, secret or vulnerability gates.
+
+### AI provider
+
+Any OpenAI-compatible chat completions API:
+
+| Provider | `LLM_BASE_URL` / `llm_base_url` | Example `LLM_MODEL` |
+|---|---|---|
+| NVIDIA NIM (default) | *(leave empty)* | `moonshotai/kimi-k3.1-pro` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4.1` |
+| OpenRouter | `https://openrouter.ai/api/v1` | any model id |
+| Groq | `https://api.groq.com/openai/v1` | any model id |
+| Ollama / vLLM (self-hosted, code never leaves your network) | `http://<host>:11434/v1` | `qwen2.5-coder:32b` |
+
+`LLM_REASONING_EFFORT` (`low`/`medium`/`high`/`none`) is sent only on NVIDIA by default.
+
+### More languages and your own linters
+
+Any tool that writes SARIF can be added: ESLint, Ruff, golangci-lint, PMD, detekt, CodeQL...
+Put its `*.sarif` in a folder and pass `extra_sarif_dir` (GitHub Action), or copy it into the scan
+directory. Its findings are scoped, explained and gated like the built-in ones.
+
+---
+
+## Run it locally before pushing
+
+```bash
+docker run --rm -v "$PWD:/workspace" -e LLM_API_KEY -e PROD_GUARD_BASE_BRANCH=main ghcr.io/sidd-hass/prod-guard:1 ci
+```
+
+Add `--mock` to skip the AI calls, or `--no-scan` to skip the scanners.
+
+---
+
+## How it works
+
+```
+ PR diff ─┬─► Gitleaks ─┐
+          ├─► Semgrep  ─┼─► SARIF ─► scope to the PR's changed lines ─► group & dedupe ─┐
+          ├─► Trivy    ─┘                                                               │
+          ├─► rule-based pre-scan (migrations, env vars, routes) ──────────────────────┤
+          └─► AI review: breaking changes  ║  AI: fix advice + code quality ◄───────────┘
+                                   ▼
+          gates (.prod-guard.yml) ─► verdict PASS / WARN / BLOCK ─► comment, reports, exit code
+```
+
+**Privacy & safety**
+- Detected secrets are redacted before anything is sent to the model, and never quoted in comments.
+- PR titles, descriptions and diffs are passed to the model as untrusted data.
+- File reads for fix context are confined to the repository.
+- A scanner that failed is reported as "not fully scanned", never as clean.
+- To keep code in-house, point `LLM_BASE_URL` at a self-hosted model.
+
+## Versioning
+
+Use `@v1` / `ghcr.io/sidd-hass/prod-guard:1` to get fixes automatically, or pin an exact release
+(`@v1.3.0`, `:1.3.0`). See [CHANGELOG.md](CHANGELOG.md).
+
+Organization-wide rollout (template repository, required checks, central reusable workflow):
 [TEMPLATE_SETUP.md](TEMPLATE_SETUP.md).
 
----
-
-## 🧪 Testing the Pipeline
-
-Run the comprehensive unit test suite:
+## Development
 
 ```bash
-python -m pytest tests/
+pip install -r requirements.txt pytest
+python -m pytest
+docker build -t prod-guard:dev .
+python -m src.cli mock-demo --example db      # demo without API key or scanners
 ```
 
-Run simulated dry-run demos against bundled test diffs:
+## License
 
-```bash
-# 1. Database breaking migration demo
-python -m src.cli mock-demo --example db
-
-# 2. Missing environment variable and task queue hazard
-python -m src.cli mock-demo --example env
-
-# 3. Safe, non-breaking PR
-python -m src.cli review --diff-file examples/sample_safe_pr/safe_feature_pr.diff --mock
-```
-
----
-
-## 📜 License
-MIT License. Created for robust zero-downtime CI/CD workflows.
+[MIT](LICENSE)

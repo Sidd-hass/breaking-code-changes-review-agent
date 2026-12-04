@@ -1,0 +1,25 @@
+// prod-guard for Jenkins (multibranch pipeline with pull requests, Docker on the agent).
+// Credentials: a "Secret text" credential with id `llm-api-key`.
+pipeline {
+  agent any
+  stages {
+    stage('prod-guard') {
+      when { changeRequest() }
+      steps {
+        withCredentials([string(credentialsId: 'llm-api-key', variable: 'LLM_API_KEY')]) {
+          sh '''
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -v "$WORKSPACE:/workspace" \
+              -e LLM_API_KEY -e JENKINS_URL -e CHANGE_ID -e CHANGE_TARGET -e CHANGE_TITLE -e GIT_COMMIT \
+              ghcr.io/sidd-hass/prod-guard:1 ci
+          '''
+        }
+      }
+      post {
+        always {
+          archiveArtifacts artifacts: 'prod-guard-report/**', allowEmptyArchive: true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+# prod-guard for Azure DevOps: run on pull requests (add a build validation policy on the
+# target branch that uses this pipeline). Pipeline secret variable: LLM_API_KEY
+trigger: none
+pr:
+  branches:
+    include: ["*"]
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+
+  - script: |
+      docker run --rm --user "$(id -u):$(id -g)" \
+        -v "$(Build.SourcesDirectory):/workspace" \
+        -e LLM_API_KEY -e TF_BUILD -e SYSTEM_PULLREQUEST_TARGETBRANCH \
+        -e SYSTEM_PULLREQUEST_PULLREQUESTID -e BUILD_SOURCEVERSION \
+        ghcr.io/sidd-hass/prod-guard:1 ci
+    displayName: prod-guard
+    env:
+      LLM_API_KEY: $(LLM_API_KEY)
+
+  - publish: prod-guard-report
+    artifact: prod-guard-report
+    condition: always()

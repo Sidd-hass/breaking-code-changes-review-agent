@@ -58,9 +58,11 @@ def normalize_path(uri: str) -> str:
     for root in CONTAINER_ROOTS:
         if path.startswith(root):
             return path[len(root):]
-    workspace = os.getenv("GITHUB_WORKSPACE", "").replace("\\", "/").rstrip("/")
-    if workspace and path.startswith(workspace + "/"):
-        return path[len(workspace) + 1:]
+    # Native scanners (prod-guard Docker image) may report absolute paths under the repo
+    for root in (os.getenv("GITHUB_WORKSPACE", ""), os.getcwd()):
+        root = root.replace("\\", "/").rstrip("/")
+        if root and path.startswith(root + "/"):
+            return path[len(root) + 1:]
     return path[2:] if path.startswith("./") else path
 
 

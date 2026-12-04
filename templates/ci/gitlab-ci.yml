@@ -1,0 +1,22 @@
+# prod-guard for GitLab CI: add this job to your .gitlab-ci.yml.
+# CI/CD variables (Settings > CI/CD > Variables, masked):
+#   LLM_API_KEY   key for the AI review (NVIDIA NIM by default; see LLM_BASE_URL / LLM_MODEL for others)
+#   GITLAB_TOKEN  project access token with `api` scope, to comment on the merge request (optional)
+prod-guard:
+  stage: test
+  image:
+    name: ghcr.io/sidd-hass/prod-guard:1
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: 0            # full history: exact diff against the target branch
+  script:
+    - prod-guard ci
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    paths:
+      - prod-guard-report/
+    reports:
+      codequality: prod-guard-report/gl-code-quality-report.json   # findings in the MR widget
