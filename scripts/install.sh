@@ -34,8 +34,8 @@ cat <<'EOF'
 
 Next steps:
   1. git add .github .prod-guard.yml && git commit -m "Add prod-guard PR checks" && git push
-  2. Add the secret NVIDIA_API_KEY (Settings > Secrets and variables > Actions),
+  2. Add the secret LLM_API_KEY (Settings > Secrets and variables > Actions),
      or once as an organization secret for every repo.
-  3. Branch protection on main: require the status check "prod-guard / review".
-     Optional final gate after approval: also require "prod-guard-approval / review".
+  3. Branch protection on main: require the status check "prod-guard".
+     Optional final gate after approval: also require "prod-guard-approval".
 EOF

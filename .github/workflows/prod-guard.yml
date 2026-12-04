@@ -19,4 +19,5 @@ jobs:
     with:
       agent_ref: ${{ github.event.pull_request.head.sha }}   # test the PR's own version of the agent
     secrets:
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}

@@ -1,0 +1,17 @@
+# prod-guard for Bitbucket Pipelines: merge into your bitbucket-pipelines.yml.
+# Repository variable (secured): LLM_API_KEY
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: prod-guard
+          image:
+            name: ghcr.io/sidd-hass/prod-guard:1
+            # The image runs unprivileged; if your clone directory is not writable by it,
+            # run as the clone owner instead, e.g.:  run-as-user: 0
+          clone:
+            depth: full
+          script:
+            - prod-guard ci
+          artifacts:
+            - prod-guard-report/**

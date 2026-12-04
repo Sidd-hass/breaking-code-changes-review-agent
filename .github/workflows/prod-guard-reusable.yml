@@ -1,6 +1,7 @@
-# Reusable prod-guard check. Each project calls it with the small file in
-# templates/project/.github/workflows/prod-guard.yml. Change things here once; every project
-# that calls @main picks it up on its next PR.
+# Reusable prod-guard check, for organizations that want every project to follow one central
+# definition (change it here, every project calling @main picks it up on its next PR).
+# For most projects the simpler option is the action itself:  uses: Sidd-hass/breaking-code-changes-review-agent@v1
+# (see templates/project/.github/workflows/prod-guard.yml).
 #
 # What it checks, in any language:
 #   - production-breaking changes (DB migrations, API contracts, env vars, queues)  -> AI + rules
@@ -24,9 +25,13 @@ on:
         type: string
         default: "true"
       model:
-        description: "NVIDIA model"
+        description: "Model name at the LLM provider (default: moonshotai/kimi-k3.1-pro on NVIDIA NIM)"
         type: string
-        default: "moonshotai/kimi-k3.1-pro"
+        default: ""
+      llm_base_url:
+        description: "OpenAI-compatible base URL (default: NVIDIA NIM)"
+        type: string
+        default: ""
       security_scan:
         description: "Run Gitleaks, Semgrep and Trivy"
         type: string
@@ -40,8 +45,10 @@ on:
         type: string
         default: "main"
     secrets:
+      # Both optional so fork PRs (which get no secrets) still get the scanners and rule checks
+      LLM_API_KEY:
+        required: false
       NVIDIA_API_KEY:
-        # Optional so fork PRs (which get no secrets) still get the scanners and rule checks
         required: false
 
 jobs:
@@ -57,13 +64,13 @@ jobs:
       cancel-in-progress: true
     steps:
       - name: Checkout the project
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       # github.job_workflow_sha is empty here in practice, so the version is an explicit input
       - name: Checkout prod-guard
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Sidd-hass/breaking-code-changes-review-agent
           ref: ${{ inputs.agent_ref }}
@@ -72,19 +79,10 @@ jobs:
       - name: Run prod-guard
         uses: ./.prod-guard-agent
         with:
-          nvidia_api_key: ${{ secrets.NVIDIA_API_KEY }}
-          nvidia_model: ${{ inputs.model }}
+          llm_api_key: ${{ secrets.LLM_API_KEY || secrets.NVIDIA_API_KEY }}
+          llm_base_url: ${{ inputs.llm_base_url }}
+          llm_model: ${{ inputs.model }}
           fail_on_severity: ${{ inputs.fail_on_severity }}
           block_on_breaking: ${{ inputs.block_on_breaking }}
           security_scan: ${{ inputs.security_scan }}
           semgrep_config: ${{ inputs.semgrep_config }}
-          html_report: ${{ runner.temp }}/prod-guard-report.html
-
-      - name: Upload HTML report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: prod-guard-report-${{ github.event_name }}
-          path: ${{ runner.temp }}/prod-guard-report.html
-          retention-days: 14
-          if-no-files-found: ignore

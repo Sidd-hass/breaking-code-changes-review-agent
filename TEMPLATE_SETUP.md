@@ -19,31 +19,35 @@ suggestion the developer can apply with **Commit suggestion**.
 
 | Event | Check name | Purpose |
 |---|---|---|
-| PR opened, updated, reopened, marked ready | `prod-guard / review` | Main check: make it required |
-| PR approved | `prod-guard-approval / review` | Final re-check at approval time (new CVEs published since, etc.) |
+| PR opened, updated, reopened, marked ready | `prod-guard` | Main check: make it required |
+| PR approved | `prod-guard-approval` | Final re-check at approval time (new CVEs published since, etc.) |
 
 Reviews that are not approvals (comments, "request changes") don't run anything.
 
 ```
-developer opens PR ──► prod-guard / review ──► comment + inline fixes ──► fix & push ──► re-runs
+developer opens PR ──► prod-guard ──► comment + inline fixes ──► fix & push ──► re-runs
                                                                                            │
-reviewer approves ──► prod-guard-approval / review ──► merge allowed when both are green ◄─┘
+reviewer approves ──► prod-guard-approval ──► merge allowed when both are green ◄─┘
 ```
 
 ## Architecture
 
-Projects don't copy the agent. Each one has a ~30-line workflow that calls the reusable
-workflow in this repo, so a change here reaches every project on its next PR.
+Projects don't copy the agent. Each GitHub project has one small workflow that uses the action
+at `@v1`, so every fix released as v1.x reaches all projects on their next PR. Projects on
+other CI systems run the Docker image `ghcr.io/sidd-hass/prod-guard:1` (see `templates/ci/`).
 
 ```
-project A ─┐                                              ┌─ Gitleaks  (secrets)
-project B ─┼─► prod-guard-reusable.yml ─► action.yml ─────┼─ Semgrep   (code security / quality)
-project C ─┘   (this repo)                                ├─ Trivy     (dependencies / IaC)
-                                                          └─ prod-guard (AI breaking-change review,
-                                                              fix advice, quality review)
-                                                                   │
-                                     sticky PR comment + inline suggestions + check status
+GitHub project ── uses: ...@v1 ──────────┐                       ┌─ Gitleaks  (secrets)
+GitLab / Jenkins / Bitbucket / Azure ────┼─► prod-guard ci ──────┼─ Semgrep   (code security / quality)
+  docker run ghcr.io/sidd-hass/prod-guard:1                      ├─ Trivy     (dependencies / IaC)
+                                                                 └─ AI review (breaking changes,
+                                                                     fix advice, quality)
+                                                                          │
+                          PR/MR comment + inline suggestions + reports + pass/fail exit code
 ```
+
+Organizations that want one central definition for all repos can call
+`.github/workflows/prod-guard-reusable.yml` instead (pass `agent_ref` matching the `@ref`).
 
 ## Option 1: every NEW project starts with it (template repository)
 
@@ -78,7 +82,7 @@ Then commit and push the new files.
 
 ### 1. API key secret
 
-**Settings → Secrets and variables → Actions → New repository secret**: `NVIDIA_API_KEY`.
+**Settings → Secrets and variables → Actions → New repository secret**: `LLM_API_KEY` (`NVIDIA_API_KEY` also works).
 In a GitHub organization, add it once as an **organization secret** for all repositories.
 
 Without the key, the scanners and rule-based checks still run. Only the AI review, the AI
@@ -91,8 +95,8 @@ receive secrets, so they always get this reduced mode.
 
 - ✅ Require a pull request before merging → ✅ Require approvals (1+)
   → ✅ Dismiss stale pull request approvals when new commits are pushed
-- ✅ Require status checks to pass → add **`prod-guard / review`**
-  - for the approval-time gate as well, add **`prod-guard-approval / review`**
+- ✅ Require status checks to pass → add **`prod-guard`**
+  - for the approval-time gate as well, add **`prod-guard-approval`**
     (it stays "Expected" until someone approves, which is when you want it to run anyway)
 
 A check name only appears in the search box after it has run once, so open one test PR first.
@@ -148,9 +152,8 @@ Add `--mock` to skip the AI calls.
   security, secret or vulnerability gates.
 - Scanner images are pinned to versions in `scripts/run-scanners.sh`. To pin by digest,
   set `GITLEAKS_IMAGE`, `SEMGREP_IMAGE`, `TRIVY_IMAGE` to `image@sha256:...`.
-- Projects call `@main`. For controlled rollouts, tag a release here (`v1`), point projects
-  at `prod-guard-reusable.yml@v1`, and also pass `agent_ref: v1` in `with:` so the agent
-  code matches the workflow version.
+- Projects use `@v1` (moves with every v1.x release). Pin `@v1.3.0` / image `:1.3.0` to
+  upgrade only on purpose.
 
 ## Limits
 
