@@ -58,6 +58,10 @@ inputs:
     description: "Optional directory with more *.sarif files from your own linters (ESLint, Ruff, golangci-lint...)"
     required: false
     default: ""
+  html_report:
+    description: "Where to write the HTML report (default: $RUNNER_TEMP/prod-guard-report.html, see the report_path output)"
+    required: false
+    default: ""
   upload_report:
     description: "Upload the HTML report as a workflow artifact"
     required: false
@@ -151,10 +155,11 @@ runs:
         FAIL_ON_SEVERITY: ${{ inputs.fail_on_severity }}
         BLOCK_ON_BREAKING: ${{ inputs.block_on_breaking }}
         STICKY_COMMENT: ${{ inputs.sticky_comment }}
+        HTML_REPORT: ${{ inputs.html_report }}
       # -P: don't put the project's directory on sys.path, so a project with its own
       # src/ package can't shadow prod-guard's code
       run: |
-        REPORT="$RUNNER_TEMP/prod-guard-report.html"
+        REPORT="${HTML_REPORT:-$RUNNER_TEMP/prod-guard-report.html}"
         echo "report_path=$REPORT" >> "$GITHUB_OUTPUT"
         python -P -m src.cli review --sarif-dir "$RUNNER_TEMP/prod-guard-sarif" --export-html "$REPORT"
 
@@ -163,6 +168,6 @@ runs:
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: prod-guard-report-${{ github.event_name }}-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/prod-guard-report.html
+        path: ${{ steps.run-prod-guard.outputs.report_path }}
         retention-days: 14
         if-no-files-found: ignore

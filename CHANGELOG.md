@@ -22,7 +22,8 @@
 **GitHub Action**
 - The recommended setup is now `uses: Sidd-hass/breaking-code-changes-review-agent@v1` directly,
   so the code version always matches the tag. The project template uses it.
-- The HTML report is uploaded by the action itself (`upload_report`). New output `report_path`.
+- The HTML report is uploaded by the action itself (`upload_report`). New output `report_path`;
+  `html_report` still sets where it is written.
 
 **Fixes**
 - The HTML report now includes the security/dependency/secret/quality findings and escapes all

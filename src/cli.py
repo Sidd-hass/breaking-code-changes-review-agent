@@ -219,9 +219,12 @@ def ci(
     if scan:
         shutil.rmtree(sarif_dir, ignore_errors=True)
         script = os.path.join(PACKAGE_ROOT, "scripts", "run-scanners.sh")
-        subprocess.run(["bash", script, sarif_dir, base_ref], check=False)
+        result = subprocess.run(["bash", script, sarif_dir, base_ref], check=False)
         scan_findings = load_sarif_dir(sarif_dir)
         scan_warnings = load_scanner_status(sarif_dir)
+        if not os.path.isfile(os.path.join(sarif_dir, "scanner-status.txt")):
+            # The launcher died before recording anything: never present that as a clean scan
+            scan_warnings.append(f"security scanners did not run (scanner script exited with {result.returncode})")
     else:
         scan_warnings = ["security scanners disabled (--no-scan)"]
 
