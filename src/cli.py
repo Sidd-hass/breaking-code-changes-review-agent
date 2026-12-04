@@ -228,6 +228,16 @@ def ci(
     else:
         scan_warnings = ["security scanners disabled (--no-scan)"]
 
+    # SARIF from the project's own linters (ESLint, Ruff, golangci-lint...)
+    extra_dir = os.getenv("PROD_GUARD_EXTRA_SARIF_DIR")
+    if extra_dir:
+        if os.path.isdir(extra_dir):
+            extra = load_sarif_dir(extra_dir)
+            console.print(f"[dim]Loaded {len(extra)} finding(s) from {extra_dir}[/dim]")
+            scan_findings += extra
+        else:
+            console.print(f"[yellow]PROD_GUARD_EXTRA_SARIF_DIR not found: {extra_dir}[/yellow]")
+
     # 2. Diff + PR details
     try:
         if platform.name == "github" and platform.is_pull_request:
