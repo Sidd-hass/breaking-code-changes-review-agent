@@ -50,8 +50,9 @@ class GitLabClient:
                     res = client.put(f"{base}/{note['id']}", json={"body": body})
                     if res.status_code == 200:
                         return True
+                    # Don't post a second copy: repeated failures would pile up duplicate notes
                     logger.warning(f"GitLab: updating note failed: {res.status_code} {res.text[:200]}")
-                    break
+                    return False
             res = client.post(base, json={"body": body})
             if res.status_code in (200, 201):
                 return True

@@ -201,6 +201,13 @@ def ci(
     if _git("rev-parse", "--is-inside-work-tree")[0] != 0:
         console.print("[bold red]Not a git repository.[/bold red] Mount or check out the project (with git history) and run from its root.")
         raise typer.Exit(code=2)
+    if not os.access(".", os.W_OK):
+        console.print(
+            f"[bold red]The checkout is not writable by user {os.getuid() if hasattr(os, 'getuid') else '?'}.[/bold red] "
+            "prod-guard needs to fetch the target branch and write its reports. Run the container as the "
+            'checkout\'s owner: docker run --user "$(id -u):$(id -g)" ...  (or as root: --user 0).'
+        )
+        raise typer.Exit(code=2)
     base_ref = _prepare_base_ref(base_branch)
     if not base_ref:
         console.print(f"[bold red]Target branch '{base_branch}' not found.[/bold red] Pass --base or set PROD_GUARD_BASE_BRANCH.")

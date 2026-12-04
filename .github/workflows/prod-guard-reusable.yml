@@ -64,13 +64,13 @@ jobs:
       cancel-in-progress: true
     steps:
       - name: Checkout the project
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       # github.job_workflow_sha is empty here in practice, so the version is an explicit input
       - name: Checkout prod-guard
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Sidd-hass/breaking-code-changes-review-agent
           ref: ${{ inputs.agent_ref }}

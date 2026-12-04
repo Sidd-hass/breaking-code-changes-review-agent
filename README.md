@@ -59,7 +59,7 @@ curl -fsSL https://raw.githubusercontent.com/Sidd-hass/breaking-code-changes-rev
 One image contains everything (agent, Gitleaks, Semgrep, Trivy). Run it from the root of the checkout:
 
 ```bash
-docker run --rm -v "$PWD:/workspace" -e LLM_API_KEY ghcr.io/sidd-hass/prod-guard:1 ci
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -e LLM_API_KEY ghcr.io/sidd-hass/prod-guard:1 ci
 ```
 
 It detects the CI system, diffs against the PR's target branch, runs every check, writes reports to
@@ -126,7 +126,7 @@ directory. Its findings are scoped, explained and gated like the built-in ones.
 ## Run it locally before pushing
 
 ```bash
-docker run --rm -v "$PWD:/workspace" -e LLM_API_KEY -e PROD_GUARD_BASE_BRANCH=main ghcr.io/sidd-hass/prod-guard:1 ci
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -e LLM_API_KEY -e PROD_GUARD_BASE_BRANCH=main ghcr.io/sidd-hass/prod-guard:1 ci
 ```
 
 Add `--mock` to skip the AI calls, or `--no-scan` to skip the scanners.
@@ -155,7 +155,12 @@ Add `--mock` to skip the AI calls, or `--no-scan` to skip the scanners.
 ## Versioning
 
 Use `@v1` / `ghcr.io/sidd-hass/prod-guard:1` to get fixes automatically, or pin an exact release
-(`@v1.3.0`, `:1.3.0`). See [CHANGELOG.md](CHANGELOG.md).
+(`@v1.3.0`, `:1.3.0`). For the strictest supply-chain policy, pin the image by digest
+(`ghcr.io/sidd-hass/prod-guard@sha256:...`, listed on each release) and the action by commit SHA.
+See [CHANGELOG.md](CHANGELOG.md).
+
+The image runs as an unprivileged user (uid 10001). The checkout must be writable by the user it
+runs as, so pass `--user "$(id -u):$(id -g)"` with `docker run` (the templates already do).
 
 Organization-wide rollout (template repository, required checks, central reusable workflow):
 [TEMPLATE_SETUP.md](TEMPLATE_SETUP.md).

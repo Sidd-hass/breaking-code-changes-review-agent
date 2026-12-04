@@ -1,6 +1,6 @@
 # prod-guard: one image that does the whole PR review in any CI/CD system.
 #
-#   docker run --rm -v "$PWD:/workspace" -e LLM_API_KEY ghcr.io/sidd-hass/prod-guard:1 ci
+#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -e LLM_API_KEY ghcr.io/sidd-hass/prod-guard:1 ci
 #
 # Contains the prod-guard agent plus Gitleaks, Semgrep and Trivy at pinned versions, so
 # no Docker-in-Docker is needed. Run it from the root of a git checkout (with history).
@@ -56,6 +56,14 @@ ENV PYTHONPATH=/opt/prod-guard \
     TRIVY_CACHE_DIR=/tmp/prod-guard-trivy \
     SEMGREP_SEND_METRICS=off \
     SCANNER_MODE=native
+
+# Run unprivileged. The checkout must be writable by this user (reports + git fetch):
+# pass --user "$(id -u):$(id -g)" with docker run; GitLab's default checkout is world-writable.
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin prodguard
+USER 10001
+
+# Short-lived CLI container: nothing for a health check to probe
+HEALTHCHECK NONE
 
 WORKDIR /workspace
 ENTRYPOINT ["prod-guard"]

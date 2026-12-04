@@ -71,8 +71,13 @@ def to_sarif(report: AssessmentReport, version: str) -> Dict:
 def to_gitlab_code_quality(report: AssessmentReport) -> List[Dict]:
     """GitLab Code Quality format: shown in the merge request widget and diff."""
     issues = []
+    seen: Dict[str, int] = {}
     for r in _rows(report):
-        fingerprint = hashlib.sha256(f"{r['rule']}|{r['path']}|{r['title']}".encode("utf-8")).hexdigest()
+        # Stable across runs (no IDs or line numbers, which shift), but distinct for repeated
+        # identical findings in one file via an occurrence counter
+        key = f"{r['rule']}|{r['path']}|{r['title']}"
+        seen[key] = seen.get(key, 0) + 1
+        fingerprint = hashlib.sha256(f"{key}|{seen[key]}".encode("utf-8")).hexdigest()
         issues.append({
             "description": f"[{r['id']}] {r['title']}",
             "check_name": r["rule"],

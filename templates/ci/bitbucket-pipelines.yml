@@ -5,7 +5,10 @@ pipelines:
     '**':
       - step:
           name: prod-guard
-          image: ghcr.io/sidd-hass/prod-guard:1
+          image:
+            name: ghcr.io/sidd-hass/prod-guard:1
+            # The image runs unprivileged; if your clone directory is not writable by it,
+            # run as the clone owner instead, e.g.:  run-as-user: 0
           clone:
             depth: full
           script:
